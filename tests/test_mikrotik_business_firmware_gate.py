@@ -68,8 +68,10 @@ def test_layout_validation_follows_the_gate():
 
 def test_service_checks_ignore_dynamic_rows():
     checks = mikrotik_business.check_expressions("router")
-    assert 'name="winbox" and dynamic=no' in checks["service_winbox"]
-    assert 'name="www-ssl" and dynamic=no' in checks["service_www-ssl"]
+    service_checks = [value for value in checks.values() if "/ip service" in value]
+    assert service_checks
+    assert all("dynamic=no" in value for value in service_checks)
+    assert "address~" in checks["service_ssh"]
     checks = mikrotik_business.check_expressions("switch")
     assert 'name="ssh" and dynamic=no' in checks["service_ssh"]
 
