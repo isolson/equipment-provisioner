@@ -8,13 +8,13 @@ from provisioner.web import network_modes
 from provisioner.web.app import create_app
 
 
-def setup_client(monkeypatch, busy=False, qualified=True):
+def setup_client(monkeypatch, busy=False, qualified=True, intake_modes=("router", "switch")):
     state = SimpleNamespace(provisioning=busy, provisioning_task=None, device_mac="00:00:00:00:00:01", device_mode=None, mode_config=None, mode_updates=[], mode_finishes=[])
     status = {"device_detected": True, "device_type": "mikrotik", "device_ip": "192.0.2.1", "device_mac": state.device_mac, "device_model": "hEX S", "provisioning": busy, "needs_credentials": True}
     pm = SimpleNamespace(port_states={1: state}, get_port_status=lambda: {1: dict(status, provisioning=state.provisioning)}, get_interface_for_port=lambda n: "test1", begin_mode_job=lambda *a: "job", update_mode_job=lambda *a: state.mode_updates.append(a), finish_mode_job=lambda *a: state.mode_finishes.append(a))
     pm.update_port_device_info = lambda *a, **kw: None
     pm.set_device_mode = lambda port, mode, config: setattr(state, "device_mode", mode)
-    handler = SimpleNamespace(ip="192.0.2.1", supports_network_modes=True, connect=AsyncMock(return_value=True), disconnect=AsyncMock(), get_info=AsyncMock(return_value=SimpleNamespace(serial_number="TEST-UNIT", firmware_version="7.23.5", model="hEX S")), network_mode_state=AsyncMock(return_value={"model":"hEX S","firmware":"7.23.5","mode":"router"}), validate_network_mode_layout=lambda s: None, network_mode_labels_for_model=lambda model: {"router":"Router","switch":"Switch"}, apply_network_mode=AsyncMock(return_value={"model":"hEX S","firmware":"7.23.5","mode":"switch"}))
+    handler = SimpleNamespace(ip="192.0.2.1", supports_network_modes=True, network_mode_factory_login_intake=intake_modes, connect=AsyncMock(return_value=True), disconnect=AsyncMock(), get_info=AsyncMock(return_value=SimpleNamespace(serial_number="TEST-UNIT", firmware_version="7.23.5", model="hEX S")), network_mode_state=AsyncMock(return_value={"model":"hEX S","firmware":"7.23.5","mode":"router"}), validate_network_mode_layout=lambda s: None, network_mode_labels_for_model=lambda model: {"router":"Router","switch":"Switch"}, apply_network_mode=AsyncMock(return_value={"model":"hEX S","firmware":"7.23.5","mode":"switch"}))
     monkeypatch.setattr(network_modes.HandlerManager, "handler_class_for", lambda kind: handler)
     monkeypatch.setattr(network_modes, "qualified_modes", lambda *a: ("router", "switch") if qualified else ())
     monkeypatch.setattr(network_modes, "get_credential_override", lambda n: None)
@@ -67,6 +67,19 @@ def test_verified_mode_and_cleanup(monkeypatch):
     assert state.provisioning_task is None
     assert (1, "factory_login", True, "no operator login to store") in state.mode_updates
     assert state.mode_finishes[-1][1] is True
+
+
+def test_factory_login_intake_modes_come_from_handler_hook(monkeypatch):
+    client, _, state = setup_client(monkeypatch, intake_modes=())
+    token = client.get("/api/network-modes/1").json()["device_token"]
+
+    response = client.post(
+        "/api/network-modes/1",
+        json={"mode": "switch", "device_token": token},
+    )
+
+    assert response.status_code == 200
+    assert all(update[1] != "factory_login" for update in state.mode_updates)
 
 
 @pytest.mark.parametrize(

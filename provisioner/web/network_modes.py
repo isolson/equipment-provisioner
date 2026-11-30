@@ -36,7 +36,7 @@ def _port(request, port_number):
         raise HTTPException(400, "This device has no wired mode workflow")
     if status.get("provisioning") or status.get("mode_job"):
         raise HTTPException(409, "The port already has an active operation")
-    return provisioner, pm, status
+    return provisioner, pm, status, cls
 
 
 def _device_token(info, interface):
@@ -47,7 +47,7 @@ def _device_token(info, interface):
 
 
 async def _operate(request, port_number, change: Optional[NetworkModeRequest] = None):
-    provisioner, pm, status = _port(request, port_number)
+    provisioner, pm, status, handler_cls = _port(request, port_number)
     slot = pm.port_states[port_number]
     # Reserve before the first await. Detection/reprovision must not compete.
     slot.provisioning = True
@@ -89,7 +89,7 @@ async def _operate(request, port_number, change: Optional[NetworkModeRequest] = 
                 if not validate_options:
                     raise HTTPException(409, "Advanced management is unavailable for this device")
                 validate_options(change.advanced_options)
-            business_mode = status["device_type"] == "mikrotik" and change.mode in {"router", "switch"}
+            business_mode = change.mode in getattr(handler_cls, "network_mode_factory_login_intake", ())
             steps = [{"key": "apply", "label": "Apply and verify wired mode"}]
             if business_mode:
                 steps.append({"key": "factory_login", "label": "Store factory label login"})
