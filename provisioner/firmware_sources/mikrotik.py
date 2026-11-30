@@ -15,7 +15,7 @@ LATEST_VERSION_URL = "https://upgrade.mikrotik.com/routeros/NEWESTa7.{channel}"
 DOWNLOAD_URL = "https://download.mikrotik.com/routeros/{version}/{filename}"
 
 # Latest version per channel from this process's last successful lookup.
-# The business wired modes read the long-term entry. An empty entry means
+# The business wired modes read the stable entry. An empty entry means
 # the checker has not reached the update server since the service started.
 _latest_known: Dict[str, str] = {}
 
@@ -111,11 +111,11 @@ class MikrotikFirmwareSource(BaseFirmwareSource):
             version, release_date = await self._fetch_latest_version(session, channel)
             if version:
                 _latest_known[channel] = version.strip().split()[0]
-            if channel != "long-term":
-                # The business wired modes follow long-term on any channel.
-                long_term, _ = await self._fetch_latest_version(session, "long-term")
-                if long_term:
-                    _latest_known["long-term"] = long_term.strip().split()[0]
+            if channel != "stable":
+                # Business wired modes follow stable on any configured channel.
+                stable, _ = await self._fetch_latest_version(session, "stable")
+                if stable:
+                    _latest_known["stable"] = stable.strip().split()[0]
             if not version:
                 logger.warning("Could not resolve latest MikroTik version for channel '%s'", channel)
                 return []

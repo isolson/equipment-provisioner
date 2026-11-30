@@ -1,4 +1,4 @@
-"""The business wired modes allow the latest long-term release and the bench-qualified one."""
+"""The business wired modes allow the latest stable release and the bench-qualified one."""
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -16,10 +16,10 @@ def clean_cache(monkeypatch):
 
 
 def known(version):
-    source_module._latest_known["long-term"] = version
+    source_module._latest_known["stable"] = version
 
 
-def test_latest_long_term_is_allowed():
+def test_latest_stable_is_allowed():
     known("7.23.8")
     assert mikrotik_business.firmware_refusal("7.23.8") is None
 
@@ -33,11 +33,11 @@ def test_qualified_release_is_still_allowed():
 def test_other_release_is_refused(firmware):
     known("7.23.8")
     reason = mikrotik_business.firmware_refusal(firmware)
-    assert "latest long-term 7.23.8" in reason and "7.23.5" in reason
+    assert "latest stable 7.23.8" in reason and "7.23.5" in reason
 
 
 def test_unknown_latest_falls_back_to_qualified_list():
-    assert latest_known_version("long-term") is None
+    assert latest_known_version("stable") is None
     assert mikrotik_business.firmware_refusal("7.23.5") is None
     reason = mikrotik_business.firmware_refusal("7.23.8")
     assert "unknown" in reason and "only bench-qualified 7.23.5" in reason
@@ -64,6 +64,14 @@ def test_layout_validation_follows_the_gate():
     state["architecture"] = "mmips"
     with pytest.raises(ValueError, match="hardware"):
         MikrotikHandler._validate_network_mode_layout(state)
+
+
+def test_service_checks_ignore_dynamic_rows():
+    checks = mikrotik_business.check_expressions("router")
+    assert 'name="winbox" and dynamic=no' in checks["service_winbox"]
+    assert 'name="www-ssl" and dynamic=no' in checks["service_www-ssl"]
+    checks = mikrotik_business.check_expressions("switch")
+    assert 'name="ssh" and dynamic=no' in checks["service_ssh"]
 
 
 def test_handler_exposes_the_gate_to_the_web_flow():
@@ -110,8 +118,8 @@ async def test_apply_refuses_before_any_write(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_source_records_long_term_on_another_channel(monkeypatch):
-    source = MikrotikFirmwareSource({"channel": "stable", "models": ["arm"]})
+async def test_source_records_stable_on_another_channel(monkeypatch):
+    source = MikrotikFirmwareSource({"channel": "long-term", "models": ["arm"]})
 
     async def fake_fetch(_session, channel):
         return ("7.24.1" if channel == "stable" else "7.23.8 (long-term)"), None

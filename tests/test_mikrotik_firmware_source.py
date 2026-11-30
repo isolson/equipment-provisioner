@@ -2,7 +2,7 @@
 
 import pytest
 
-from provisioner.firmware_sources.mikrotik import MikrotikFirmwareSource
+from provisioner.firmware_sources.mikrotik import MikrotikFirmwareSource, latest_known_version
 
 
 @pytest.mark.asyncio
@@ -57,7 +57,7 @@ async def test_mikrotik_source_accepts_lts_alias(monkeypatch):
     source = MikrotikFirmwareSource({"channel": "lts", "models": ["arm64"]})
 
     async def fake_fetch(_session, channel):
-        assert channel == "long-term"
+        assert channel in ("long-term", "stable")
         return "7.20.8", "2026-02-07"
 
     async def fake_exists(_session, _url):
@@ -100,3 +100,4 @@ async def test_mikrotik_source_maps_release_alias_to_stable(monkeypatch):
     assert len(updates) == 1
     assert updates[0].model == "arm64"
     assert updates[0].channel == "stable"
+    assert latest_known_version("stable") == "7.21.2"

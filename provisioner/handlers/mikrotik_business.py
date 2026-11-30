@@ -59,20 +59,20 @@ def _version(value):
 def firmware_refusal(firmware):
     """Return why the profiles refuse *firmware*, or None if it is allowed.
 
-    Allowed: a bench-qualified release, or the latest long-term release the
+    Allowed: a bench-qualified release, or the latest stable release the
     firmware checker knows. Allowing a release does not qualify it on hardware.
     """
     from ..firmware_sources.mikrotik import latest_known_version
     version = _version(firmware)
-    latest = _version(latest_known_version("long-term"))
+    latest = _version(latest_known_version("stable"))
     if version and (version in QUALIFIED_FIRMWARE or version == latest):
         return None
     qualified = ", ".join(QUALIFIED_FIRMWARE)
     if not latest:
-        return ("RouterOS %s is not allowed for business profiles. The latest long-term "
+        return ("RouterOS %s is not allowed for business profiles. The latest stable "
                 "release is unknown because the firmware checker has not reached MikroTik, "
                 "so only bench-qualified %s is allowed." % (version or "unknown", qualified))
-    return ("RouterOS %s is not allowed for business profiles. Allowed: latest long-term "
+    return ("RouterOS %s is not allowed for business profiles. Allowed: latest stable "
             "%s or bench-qualified %s." % (version or "unknown", latest, qualified))
 
 
@@ -137,7 +137,7 @@ def check_expressions(mode):
         count('management_route','/ip route','dst-address="0.0.0.0/0" and gateway="192.168.10.1" and disabled!=yes',1)
         count('trusted_uplink','/interface bridge port','interface="ether1" and trusted=yes',1)
     for service in ['ssh','www-ssl','winbox']:
-        count('service_'+service,'/ip service','name="%s" and disabled!=yes and address="192.168.10.0/24"'%service,1)
+        count('service_'+service,'/ip service','name="%s" and dynamic=no and disabled!=yes and address="192.168.10.0/24"'%service,1)
     for service in ['telnet','ftp','www','api','api-ssl']:
         count('disabled_'+service,'/ip service','name="%s" and disabled=yes'%service,1)
     count('https_certificate','/certificate','name="webfig-local" and private-key=yes',1)

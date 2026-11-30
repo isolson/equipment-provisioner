@@ -12,16 +12,16 @@ apply. The executor reads the configuration back before reporting success.
 The profiles accept two RouterOS releases:
 
 - 7.23.5, the bench-qualified release.
-- The latest long-term release that the firmware checker knows.
+- The latest stable release that the firmware checker knows.
 
-The MikroTik firmware source reads the latest long-term release from
+The MikroTik firmware source reads the latest stable release from
 `upgrade.mikrotik.com` on each firmware check, whatever channel the host
 config selects. The value lives in memory only. After a service start, the
 first check runs about 10 seconds later. The firmware checker and its
 `mikrotik` source must be enabled in `/etc/provisioner/config.yaml`.
 
 If the checker has not reached MikroTik (offline, disabled, or not run yet),
-the latest long-term release is unknown. Then only 7.23.5 is allowed, and the
+the latest stable release is unknown. Then only 7.23.5 is allowed, and the
 refusal message says so. Any other release is refused. A suffix such as
 `7.23.8 (long-term)` is read as `7.23.8`.
 
