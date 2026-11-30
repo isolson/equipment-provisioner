@@ -142,6 +142,7 @@ async def read_state(handler, mode):
 
 
 async def apply(handler, mode):
+    cleanup_bench_secret_store()
     text=profile_text(mode)
     await ensure_source(handler)
     info=await handler.get_info()
