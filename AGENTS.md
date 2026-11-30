@@ -4,6 +4,14 @@ Use this file for all agent instructions; `CLAUDE.md` is a symlink to it.
 The provisioner detects VLAN-isolated devices and applies firmware and config through vendor handlers.
 The Lenovo ThinkPad Yoga 11e host serves a touchscreen web UI on port 8080.
 
+Real-target lab:
+Target: Tachyon, Cambium, MikroTik, and Tarana operator bench radios in bench-evidence/, reached through the Lenovo ThinkPad Yoga 11e kiosk host
+Paths: provisioner/handlers/**, provisioner/firmware_sources/**
+Test command: Operator-run procedure in docs/live-testing-sop.md; agents do not run it
+Evidence location: bench-evidence/
+Link: https://github.com/isolson/personal-processes/blob/main/docs/real-target-labs.md
+PR line: Bench: <SHA> | <target> | <versions> | <path or scenario> | PASS | <log link>
+
 ## Agent rules
 
 These rules match `AGENT_LOOP_REPO_RULES` in `dev-host/config/network-provisioner-loop.env`. They apply to loop and worker agents.
@@ -18,7 +26,7 @@ Follow `AGENTS.md` and its `CLAUDE.md` symlink. Your scope is source code, redac
 
 - Do not run `scripts/deploy.sh`. Deploys and real-hardware tests are operator work.
 - Loop agents do not run SSH commands. An interactive agent may SSH to the provisioner host only when the operator asks for it in that session. Read the current state first, and read it back after each change.
-- Never merge a PR or cancel a CI run.
+- The feature owner merges a PR after a clean review and green CI. Workers never merge. Never cancel a CI run. A merge never approves a deploy or release.
 - Never echo, log, commit, or pass as a command-line argument a secret: device passwords, `MIKROTIK_ZTP_API_KEY`, the bootstrap password or onboarding passphrase, RADIUS secrets, keys, tokens, or PSKs. Inject via environment or stdin. Extract only the field needed from a credential response; confirm presence by length or mask.
 - Store a shared or fetched secret only in a gitignored `.context/*.env` file with mode `600`. Never store secrets in memory or the transcript. If one leaks, scrub reachable artifacts (task outputs, `/tmp`, history) and report what leaked and where without repeating its value. Never rotate fleet-wide MikroTik bootstrap or onboarding secrets.
 - Never put a secret or a device default in a template. Never write a device default. Never take a config value from chat, a screenshot, or a single field export, or guess a device API endpoint. Every template or handler value must trace to a committed, redacted bench-evidence fixture. Keep raw HAR files and device backups out of git; the secure host location is
