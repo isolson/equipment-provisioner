@@ -132,6 +132,23 @@ def test_cleanup_bench_secret_store_fails_closed(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_business_apply_removes_bench_secret_directory(tmp_path, monkeypatch):
+    from provisioner.handlers import mikrotik_business as business
+    root = tmp_path / "device-secrets" / "mikrotik"
+    root.mkdir(parents=True)
+    (root / "legacy.json").write_text("{}")
+    monkeypatch.setattr(business, "LEGACY_SECRET_ROOT", root)
+    monkeypatch.setattr(business, "ensure_source", AsyncMock())
+    h = handler()
+    h.get_info = AsyncMock(side_effect=RuntimeError("stop after cleanup"))
+
+    with pytest.raises(RuntimeError, match="stop after cleanup"):
+        await business.apply(h, "router")
+
+    assert not root.exists()
+
+
+@pytest.mark.asyncio
 async def test_unknown_advanced_option_never_contacts_device():
     h=handler()
     h._run_command=AsyncMock()
