@@ -35,7 +35,10 @@ def parse_args() -> argparse.Namespace:
     set_cmd.add_argument("--vendor", required=True)
     set_cmd.add_argument("--model", required=True)
     set_cmd.add_argument("--firmware", required=True)
-    set_cmd.add_argument("--modes", required=True, help="comma-separated: ap, ptp, router, switch")
+    set_cmd.add_argument(
+        "--modes", required=True,
+        help="comma-separated: %s" % ", ".join(sorted(qualification.OVERRIDE_MODES)),
+    )
     set_cmd.add_argument("--hours", type=float, required=True, help="at most 24")
     set_cmd.add_argument("--by", required=True, help="who sets the override")
     set_cmd.add_argument("--reason", default="")
