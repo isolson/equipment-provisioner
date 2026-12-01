@@ -62,11 +62,14 @@ sudo systemctl is-active provisioner-web
 curl -fsS http://192.168.10.50:8080/api/ports
 ```
 
-Only an interactive agent that the operator asked in that session may deploy or roll back. Loop and worker agents must not deploy. After the operator or approved interactive agent runs `./scripts/deploy.sh --allow-branch` or `./scripts/deploy.sh --rollback`, read back the deployed revision and service state:
+Deploy and rollback are operator work. Run a deploy only after Isaac gives an explicit go for that exact deploy. After that go, an interactive agent such as the coordinator may run `./scripts/deploy.sh --allow-branch` or `./scripts/deploy.sh --rollback`. Loop and worker agents never run these commands. The `AGENTS.md` rule is: “Do not run scripts/deploy.sh. Deploys and real-hardware tests are operator work.”
+
+After the deploy or rollback, read back the deployed revision, service state, and health:
 
 ```sh
 cat /opt/provisioner/.deployed-rev
 systemctl is-active provisioner-web
+curl -fsS http://127.0.0.1:8080/health
 ```
 
 Read the service journal without exposing environment values:
