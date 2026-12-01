@@ -51,20 +51,13 @@ sudo -n systemd-run --quiet --pipe --wait \
 
 Then run the same command without `--dry-run`. Read back `BEFORE`, `OFF`, and `RESTORED`; confirm the restored value matches `BEFORE`.
 
-Only an interactive agent that the operator asked in that session may disable or enable a provisioning port. Loop and worker agents must not edit `/etc/provisioner/config.yaml` or restart the service. Back up the config before editing `ports.disabled`, then restart the web service and read back the config, service state, and port API:
+Agents do not disable or enable a provisioning port. That change edits `/etc/provisioner/config.yaml` and restarts `provisioner-web`, and `AGENTS.md` makes both operator work. Ask the operator to make the change. After the operator reports it, read back the port state:
 
 ```sh
-sudo cp -a /etc/provisioner/config.yaml /etc/provisioner/config.yaml.bak
-sudoedit /etc/provisioner/config.yaml
-sudo systemctl restart provisioner-web
-sudo grep -A8 '^ports:' /etc/provisioner/config.yaml
-sudo systemctl is-active provisioner-web
 curl -fsS http://192.168.10.50:8080/api/ports
 ```
 
-Deploy and rollback are operator work. Run a deploy only after Isaac gives an explicit go for that exact deploy. After that go, an interactive agent such as the coordinator may run `./scripts/deploy.sh --allow-branch` or `./scripts/deploy.sh --rollback`. Loop and worker agents never run these commands. The `AGENTS.md` rule is: “Do not run scripts/deploy.sh. Deploys and real-hardware tests are operator work.”
-
-After the deploy or rollback, read back the deployed revision, service state, and health:
+Agents do not run a deploy or a rollback. The `AGENTS.md` rule is: “Do not run scripts/deploy.sh. Deploys and real-hardware tests are operator work.” The operator follows [the live testing SOP](live-testing-sop.md). After the operator reports a deploy or rollback, read back the deployed revision, service state, and health:
 
 ```sh
 cat /opt/provisioner/.deployed-rev
@@ -82,6 +75,6 @@ Check the timestamp, service state, and relevant error or completion lines. Do n
 
 ## Isaac only
 
-Isaac plugs in units and cables, holds reset buttons, and types a sticker password on the kiosk. The `AGENTS.md` rule is: “Loop agents do not run SSH commands. An interactive agent may SSH to the provisioner host only when the operator asks for it in that session. Read the current state first, and read it back after each change.” The worker rules are: “Do not change `/etc/provisioner/config.yaml` or systemd units.” “Do not access live provisioning hardware or call live device APIs.”
+Isaac plugs in units and cables, holds reset buttons, and types a sticker password on the kiosk. Isaac edits `/etc/provisioner/config.yaml`, restarts `provisioner-web`, and runs each deploy and rollback. The `AGENTS.md` rule is: “Loop agents do not run SSH commands. An interactive agent may SSH to the provisioner host only when the operator asks for it in that session. Read the current state first, and read it back after each change.” The worker rules are: “Do not change `/etc/provisioner/config.yaml` or systemd units.” “Do not access live provisioning hardware or call live device APIs.”
 
 After every action, read back the affected state before continuing. Stop if the read-back differs from the requested result.
