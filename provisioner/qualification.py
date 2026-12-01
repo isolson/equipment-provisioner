@@ -35,6 +35,8 @@ MODE_REQUIREMENTS = {
     "ap": frozenset((("sm", "ap"), ("ap", "sm"))),
     "ptp": frozenset((("sm", "ptp"), ("ptp", "sm"))),
 }  # type: Dict[str, FrozenSet[Transition]]
+# Modes that an operator may open for a time-boxed bench run.
+OVERRIDE_MODES = frozenset(("ap", "ptp", "router", "switch"))
 BASELINE_TRANSITION = ("fresh", "sm")  # type: Transition
 TRANSITION_STATES = ("fresh", "sm", "ap", "ptp", "router", "switch")
 
@@ -152,9 +154,9 @@ def write_override(
     if not 0 < hours <= OVERRIDE_MAX_HOURS:
         raise ValueError("hours must be more than 0 and at most %d" % OVERRIDE_MAX_HOURS)
     wanted = sorted({str(mode).lower() for mode in modes})
-    unknown = [mode for mode in wanted if mode not in MODE_REQUIREMENTS]
+    unknown = [mode for mode in wanted if mode not in OVERRIDE_MODES]
     if not wanted or unknown:
-        raise ValueError("modes must be one or more of %s" % ", ".join(sorted(MODE_REQUIREMENTS)))
+        raise ValueError("modes must be one or more of %s" % ", ".join(sorted(OVERRIDE_MODES)))
     start = (now or datetime.now(timezone.utc)).replace(microsecond=0)
     record = {
         "vendor": vendor,
