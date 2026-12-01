@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Set, show, or clear the time-boxed bench qualification override.
 
-The override opens post-provision modes (AP, PTP) for one exact model and
-firmware before the bench has recorded its transitions. It expires after at
-most 24 hours. The provisioner deletes the file at the first check after the
-expiry, so the matrix re-locks by itself.
+The override opens post-provision modes (AP, PTP, router, switch) for one exact
+model and firmware before the bench has recorded its transitions. It expires
+after at most 24 hours. The provisioner deletes the file at the first check
+after the expiry, so the matrix re-locks by itself.
 
 Usage:
     sudo python scripts/qualification_override.py set --vendor tachyon \\
@@ -35,7 +35,7 @@ def parse_args() -> argparse.Namespace:
     set_cmd.add_argument("--vendor", required=True)
     set_cmd.add_argument("--model", required=True)
     set_cmd.add_argument("--firmware", required=True)
-    set_cmd.add_argument("--modes", required=True, help="comma-separated: ap, ptp")
+    set_cmd.add_argument("--modes", required=True, help="comma-separated: ap, ptp, router, switch")
     set_cmd.add_argument("--hours", type=float, required=True, help="at most 24")
     set_cmd.add_argument("--by", required=True, help="who sets the override")
     set_cmd.add_argument("--reason", default="")
