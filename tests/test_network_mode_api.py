@@ -83,6 +83,42 @@ def test_factory_login_intake_modes_come_from_handler_hook(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "missing_setting",
+    ["FACTORY_LOGIN_OPS_URL", "FACTORY_LOGIN_PROVISIONER_API_KEY"],
+)
+def test_factory_login_intake_preflight_stops_before_mode_change(monkeypatch, missing_setting):
+    from types import SimpleNamespace
+
+    client, handler, state = setup_client(monkeypatch)
+    monkeypatch.setenv("FACTORY_LOGIN_OPS_URL", "https://ops.example")
+    monkeypatch.setenv("FACTORY_LOGIN_PROVISIONER_API_KEY", "route-key")
+    monkeypatch.delenv(missing_setting)
+    monkeypatch.setattr(
+        network_modes,
+        "get_credential_override",
+        lambda port: SimpleNamespace(
+            username="label-user", password="label-password", device_type="mikrotik"
+        ),
+    )
+    post = AsyncMock()
+    monkeypatch.setattr(network_modes, "post_factory_login", post)
+    token = client.get("/api/network-modes/1").json()["device_token"]
+
+    response = client.post(
+        "/api/network-modes/1",
+        json={"mode": "switch", "device_token": token},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Factory-login intake is not configured; wired mode was not changed"
+    )
+    handler.apply_network_mode.assert_not_awaited()
+    post.assert_not_awaited()
+    assert state.device_mode is None
+
+
+@pytest.mark.parametrize(
     ("intake_result", "http_status", "job_success", "step_status", "detail"),
     [
         ("stored", 200, True, True, "stored"),

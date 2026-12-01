@@ -90,6 +90,14 @@ async def _operate(request, port_number, change: Optional[NetworkModeRequest] = 
                     raise HTTPException(409, "Advanced management is unavailable for this device")
                 validate_options(change.advanced_options)
             business_mode = change.mode in getattr(handler_cls, "network_mode_factory_login_intake", ())
+            if business_mode and override and not (
+                os.getenv("FACTORY_LOGIN_OPS_URL")
+                and os.getenv("FACTORY_LOGIN_PROVISIONER_API_KEY")
+            ):
+                raise HTTPException(
+                    503,
+                    "Factory-login intake is not configured; wired mode was not changed",
+                )
             steps = [{"key": "apply", "label": "Apply and verify wired mode"}]
             if business_mode:
                 steps.append({"key": "factory_login", "label": "Store factory label login"})
