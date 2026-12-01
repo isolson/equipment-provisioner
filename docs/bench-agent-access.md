@@ -39,7 +39,7 @@ sudo -n systemd-run --quiet --pipe --wait \
 
 Add one `--field NAME` for each approved field. The helper binds to `enp3s0.<1990+PORT>`. Read back only the printed field names and values. Never request or print a credential, key, token, or PSK.
 
-Cycle switch PoE only when the operator requests it. The helper maps the provisioner port through `/api/switch/port-mapping`, reads `poe-out`, turns it off, waits, restores the original value, and prints each read-back. Check the plan first:
+Only an interactive agent that the operator asked in that session may cycle switch PoE. Loop and worker agents must not do this. The helper maps the provisioner port through `/api/switch/port-mapping`, reads `poe-out`, turns it off, waits, restores the original value, and prints each read-back. Check the plan first:
 
 ```sh
 sudo -n systemd-run --quiet --pipe --wait \
@@ -51,7 +51,7 @@ sudo -n systemd-run --quiet --pipe --wait \
 
 Then run the same command without `--dry-run`. Read back `BEFORE`, `OFF`, and `RESTORED`; confirm the restored value matches `BEFORE`.
 
-Disable or enable a provisioning port only when requested. Back up the config before editing `ports.disabled`, then restart the web service and read back the config, service state, and port API:
+Only an interactive agent that the operator asked in that session may disable or enable a provisioning port. Loop and worker agents must not edit `/etc/provisioner/config.yaml` or restart the service. Back up the config before editing `ports.disabled`, then restart the web service and read back the config, service state, and port API:
 
 ```sh
 sudo cp -a /etc/provisioner/config.yaml /etc/provisioner/config.yaml.bak
@@ -62,7 +62,7 @@ sudo systemctl is-active provisioner-web
 curl -fsS http://192.168.10.50:8080/api/ports
 ```
 
-Deploy and rollback are operator actions. After the operator runs `./scripts/deploy.sh --allow-branch` or `./scripts/deploy.sh --rollback`, read back the deployed revision and service state:
+Only an interactive agent that the operator asked in that session may deploy or roll back. Loop and worker agents must not deploy. After the operator or approved interactive agent runs `./scripts/deploy.sh --allow-branch` or `./scripts/deploy.sh --rollback`, read back the deployed revision and service state:
 
 ```sh
 cat /opt/provisioner/.deployed-rev
@@ -79,6 +79,6 @@ Check the timestamp, service state, and relevant error or completion lines. Do n
 
 ## Isaac only
 
-Isaac plugs in units and cables, holds reset buttons, and types a sticker password on the kiosk. The `AGENTS.md` rule is: “An interactive agent may SSH to the provisioner host only when the operator asks for it in that session, and loop and worker agents do not access live hardware.”
+Isaac plugs in units and cables, holds reset buttons, and types a sticker password on the kiosk. The `AGENTS.md` rule is: “Loop agents do not run SSH commands. An interactive agent may SSH to the provisioner host only when the operator asks for it in that session. Read the current state first, and read it back after each change.” The worker rules are: “Do not change `/etc/provisioner/config.yaml` or systemd units.” “Do not access live provisioning hardware or call live device APIs.”
 
 After every action, read back the affected state before continuing. Stop if the read-back differs from the requested result.

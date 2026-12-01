@@ -5,7 +5,16 @@ import asyncio
 import json
 import logging
 from pathlib import Path
+import sys
 from urllib.request import urlopen
+
+ALLOWED_FIELDS = {
+    "cambium": frozenset({"systemConfigDeviceName", "snmpSystemName", "firmwareVersion"}),
+    "mikrotik": frozenset({"identity", "model", "board-name", "serial-number", "version"}),
+    "tachyon": frozenset({"deviceName", "model", "serialNumber", "firmwareVersion"}),
+}
+FIELD_ERROR = "field is not allowed or has a non-scalar value"
+PASSWORD_CHANGE_ERROR = "password changes are disabled in bench_read_fields"
 
 
 def parse_args(argv=None):
@@ -24,11 +33,31 @@ def interface_for_port(port: int) -> str:
     return "enp3s0.%d" % (1990 + port)
 
 
-def validate_fields(fields):
-    forbidden = ("pass", "secret", "credential", "token", "key", "psk", "auth", "community")
-    names = ("".join(char for char in field.lower() if char.isalnum()) for field in fields)
-    if any(any(word in name for word in forbidden) for name in names):
-        raise ValueError("credential fields cannot be requested")
+def validate_fields(device_type, fields):
+    allowed = ALLOWED_FIELDS.get(device_type, frozenset())
+    if any(field not in allowed for field in fields):
+        raise ValueError(FIELD_ERROR)
+
+
+def block_password_changes(handler):
+    def blocked(*args, **kwargs):
+        raise RuntimeError(PASSWORD_CHANGE_ERROR)
+
+    for method_name in dir(handler):
+        normalized = method_name.lower()
+        changes_password = "password" in normalized and any(
+            verb in normalized for verb in ("change", "set", "apply")
+        )
+        if changes_password and callable(getattr(handler, method_name, None)):
+            setattr(handler, method_name, blocked)
+
+
+def require_scalar_fields(values, fields):
+    for field in fields:
+        value = values.get(field)
+        if value is not None and not isinstance(value, (str, int, float, bool)):
+            raise ValueError(FIELD_ERROR)
+    return [(field, values.get(field)) for field in fields]
 
 
 def fetch_port(api_base: str, port: int):
@@ -45,9 +74,9 @@ async def read_fields(port: int, fields, api_base="http://192.168.10.50:8080"):
     from provisioner.fingerprint import DeviceFingerprint, DeviceType
     from provisioner.handler_manager import HandlerManager
 
-    validate_fields(fields)
     status = fetch_port(api_base, port)
     device_type = status.get("device_type")
+    validate_fields(device_type, fields)
     model = status.get("device_model")
     address = status.get("device_ip")
     if not device_type or not model or not address:
@@ -63,6 +92,7 @@ async def read_fields(port: int, fields, api_base="http://192.168.10.50:8080"):
     handler = manager.get_handler(fingerprint, address, interface=interface_for_port(port))
     if handler is None:
         raise RuntimeError("no handler is registered for the detected device")
+    block_password_changes(handler)
     if not await handler.connect():
         raise RuntimeError("device connection failed")
     try:
@@ -73,10 +103,10 @@ async def read_fields(port: int, fields, api_base="http://192.168.10.50:8080"):
             raise RuntimeError("handler has no read-config method")
         config_data = await getter()
         if not isinstance(config_data, dict):
-            raise RuntimeError("handler returned no structured configuration")
+            raise ValueError(FIELD_ERROR)
         props = config_data.get("device_props", config_data)
-        for field in fields:
-            print("%s=%s" % (field, props.get(field)))
+        for field, value in require_scalar_fields(props, fields):
+            print("%s=%s" % (field, value))
     finally:
         await handler.disconnect()
 
@@ -84,8 +114,11 @@ async def read_fields(port: int, fields, api_base="http://192.168.10.50:8080"):
 def main(argv=None):
     logging.disable(logging.CRITICAL)
     args = parse_args(argv)
-    validate_fields(args.field)
-    asyncio.run(read_fields(args.port, args.field))
+    try:
+        asyncio.run(read_fields(args.port, args.field))
+    except Exception:
+        print("ERROR: bench field read failed", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":

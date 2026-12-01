@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import sys
 import time
 from typing import Dict
 from urllib.request import urlopen
@@ -68,7 +69,11 @@ def run_cycle(port: int, seconds: float, dry_run: bool, sleep=time.sleep) -> Non
 def main(argv=None):
     logging.disable(logging.CRITICAL)
     args = parse_args(argv)
-    run_cycle(args.port, args.seconds, args.dry_run)
+    try:
+        run_cycle(args.port, args.seconds, args.dry_run)
+    except Exception:
+        print("ERROR: bench PoE cycle failed", file=sys.stderr)
+        raise SystemExit(1) from None
 
 
 if __name__ == "__main__":
