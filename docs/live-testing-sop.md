@@ -5,6 +5,7 @@ Use one device on one isolated port. Keep the test reversible.
 
 Related procedures:
 
+- [Bench access for agents](bench-agent-access.md)
 - [Branching and Deployment Contract](BRANCHING.md)
 - [Hardware Provisioning SOP](hardware-provisioning-sop.md)
 - [Vendor Hardware Notes](VENDOR_HARDWARE_NOTES.md)
