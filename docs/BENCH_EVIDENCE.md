@@ -189,8 +189,10 @@ before any `transitions:` row is written:
 ### Bench override for the first run
 
 A mode stays locked until its transitions are recorded, so the first bench run
-needs a bench override. The override opens named modes for one exact model and
-firmware, for at most 24 hours:
+needs a bench override. The override accepts `ap`, `ptp`, `router`, and
+`switch` and opens named modes for one exact model and firmware, for at most
+24 hours. This allowlist is separate from `MODE_REQUIREMENTS`; an override is
+not evidence and does not add a qualification path:
 
 ```bash
 sudo python scripts/qualification_override.py set --vendor tachyon \

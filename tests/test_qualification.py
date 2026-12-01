@@ -1,6 +1,10 @@
 """A mode is offered only after the bench proved both transition directions."""
 
+import os
+import subprocess
+import sys
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -182,7 +186,43 @@ def test_override_requires_a_name_and_known_modes(override_file):
     with pytest.raises(ValueError):
         qualification.write_override("tachyon", "TNA-303L-65", "1.15.1", ["ptp"], " ", 1)
     with pytest.raises(ValueError):
-        qualification.write_override("tachyon", "TNA-303L-65", "1.15.1", ["router"], "isaac", 1)
+        qualification.write_override("tachyon", "TNA-303L-65", "1.15.1", ["unknown"], "isaac", 1)
+
+
+@pytest.mark.parametrize("mode", ["router", "switch"])
+def test_override_accepts_wired_modes(override_file, mode):
+    record = qualification.write_override("mikrotik", "hEX S", "7.24.5", [mode], "isaac", 1)
+    assert record["modes"] == [mode]
+
+
+def test_override_opens_router_only_for_exact_firmware(override_file):
+    qualification.write_override("mikrotik", "hEX S", "7.24.5", ["router"], "isaac", 1)
+    assert qualification.qualified_modes("mikrotik", "hEX S", "7.24.5", ("router",)) == ("router",)
+    assert qualification.qualified_modes("mikrotik", "hEX S", "7.23.5", ("router",)) == ()
+
+
+def test_override_cli_accepts_wired_modes_and_rejects_unknown(override_file):
+    script = Path(__file__).resolve().parents[1] / "scripts" / "qualification_override.py"
+    env = dict(os.environ)
+    env["PROVISIONER_QUALIFICATION_OVERRIDE"] = str(override_file)
+    accepted = subprocess.run(
+        [
+            sys.executable, str(script), "set", "--vendor", "mikrotik", "--model", "hEX S",
+            "--firmware", "7.24.5", "--modes", "router,switch", "--hours", "1", "--by", "isaac", "--dry-run",
+        ],
+        env=env, capture_output=True, text=True,
+    )
+    assert accepted.returncode == 0
+    assert '"modes": [\n    "router",\n    "switch"' in accepted.stdout
+    rejected = subprocess.run(
+        [
+            sys.executable, str(script), "set", "--vendor", "mikrotik", "--model", "hEX S",
+            "--firmware", "7.24.5", "--modes", "unknown", "--hours", "1", "--by", "isaac", "--dry-run",
+        ],
+        env=env, capture_output=True, text=True,
+    )
+    assert rejected.returncode == 2
+    assert "modes must be one or more of" in rejected.stderr
 
 
 def test_hand_edited_expiry_past_the_limit_relocks(override_file):
