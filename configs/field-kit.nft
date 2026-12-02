@@ -4,10 +4,11 @@ destroy table inet field_kit
 table inet field_kit {
     chain input {
         type filter hook input priority filter; policy accept;
-        iifname "lte0" ct state established,related accept
-        iifname "lte0" drop
+        # Drop UI traffic first so no established LTE flow reaches port 8080.
         iifname "device0" tcp dport 8080 drop
         iifname != "wg-management" tcp dport 8080 drop
+        iifname "lte0" ct state established,related accept
+        iifname "lte0" drop
     }
     chain forward {
         type filter hook forward priority filter; policy drop;

@@ -18,12 +18,13 @@ adding a connected `192.168.10.0/24` route to the kit. The kit does not use
 that prefix as its scan subnet.
 
 The host isolation files are `configs/field-kit-wg.conf` and
-`configs/field-kit.nft`. Generate the WireGuard private key on the kit, keep
-it at `/etc/wireguard/field-kit.key`, then replace the peer placeholders with
-the approved management-only peer values. Set the actual device and LTE
-interface names in the nftables file before loading it. The firewall drops
-forwarded traffic and permits the provisioner UI on port 8080 only through
-`wg-management`.
+`configs/field-kit.nft`. Generate the WireGuard private key on the kit and
+keep it at `/etc/wireguard/field-kit.key` with mode `600`. The `PostUp` line
+loads the key from that file, so do not copy the key into the config. Then
+replace the peer placeholders with the approved management-only peer
+values. Set the actual device and LTE interface names in the nftables file
+before loading it. The firewall drops forwarded traffic and permits the
+provisioner UI on port 8080 only through `wg-management`.
 
 ### Operator lab procedure
 
