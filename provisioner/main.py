@@ -175,8 +175,10 @@ class Provisioner:
             events_path=str(Path(self.config.data.local_path) / "port_events"),
         )
         await self.port_manager.setup()
-        self.port_manager.on_device_detected(self._on_port_device_detected)
-        self.port_manager.on_device_in_bootp(self._on_port_device_in_bootp)
+        if self.config.provisioning.auto_provision:
+            self.port_manager.on_device_detected(self._on_port_device_detected)
+        if self.config.features.netinstall_enabled:
+            self.port_manager.on_device_in_bootp(self._on_port_device_in_bootp)
 
         # Initialize telemetry
         telemetry.init(self.config.analytics)

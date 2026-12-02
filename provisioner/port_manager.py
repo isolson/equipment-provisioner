@@ -390,6 +390,7 @@ class PortManager:
                 secondary_ips=[
                     "169.254.100.2/24",  # Tarana at 169.254.100.1
                     "192.168.1.2/24",    # Ubiquiti/Tachyon at 192.168.1.x
+                    "192.168.10.2/24",   # Field-kit router after business apply
                     "192.168.88.11/32",  # MikroTik source IP
                 ],
             )
