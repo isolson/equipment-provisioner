@@ -72,6 +72,8 @@ with other policy values; it witnesses only the role set and device defaults.
 
 [Read this topic](BENCH_EVIDENCE--capture-procedure.md).
 
+CAUTION: Do not paste raw HAR or backup content into chat, issues, or pull requests. Do not place raw files in the repository checkout. Use the secure evidence directory on the bench host.
+
 ## Agent troubleshooting procedure
 
 [Read this topic](BENCH_EVIDENCE--agent-troubleshooting-procedure.md).
