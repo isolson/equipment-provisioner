@@ -1,32 +1,27 @@
 # AP Configuration Selection Feature - Implementation Plan
 
+This page links to the detailed topics.
+
 > **Production qualification:** The repository contains AP/PTP templates and
 > an application path, but no vendor/mode is currently declared qualified.
 > The kiosk and API keep these options disabled until Phase 4 hardware testing
 > verifies the vendor-specific template fields and resulting device behavior.
 
+This is an implementation plan. AP/PTP mode templates render allowlisted values in `provisioner/mode_config.py`. Standard provisioning templates do not render variables; the resolver uses deep merge and applies them as-is. See [Provisioning North Star](PROVISIONING_NORTH_STAR.md).
+
+
 ## Overview
+
 
 After standard provisioning completes, allow the operator to change a device to AP mode with custom naming. Standard provisioning applies the SM (subscriber module) configuration by default.
 
+
 ## User Flow
 
-1. The system detects the device.
-2. The system provisions the device with the SM configuration.
-3. Provisioning completes successfully.
-4. The port card shows a "Configure as AP" button.
-5. The operator selects the button. A dialog requests:
-   - Tower number (1-99, displayed as tw01-tw99)
-   - Direction: North / South / East / West (dropdown or buttons)
-6. The system generates the names:
-   - Hostname: `tw{tower:02d}-{direction}` (e.g., "tw05-north")
-   - Systemname: same as hostname
-   - SSID (device-specific):
-     - **Tachyon**: Just the direction uppercase → `NORTH`, `SOUTH`, `EAST`, `WEST`
-     - **Cambium**: Tower plus direction, such as `tw05-north` or `tw05-south`.
-7. The system loads the AP mode template, renders the approved variables, and applies the configuration.
+[Read this topic](plan-ap-config--user-flow.md).
 
 ## Config File Structure
+
 
 ```
 configs/templates/
@@ -39,39 +34,17 @@ configs/templates/
 │   └── ap.json           # AP config template
 ```
 
+
 ## Template Variables
 
-AP and PTP mode templates can use the approved `{{variable}}` placeholders below. The renderer in `provisioner/mode_config.py` replaces these values before it applies the template. Standard provisioning uses deep merge with literal values and does not support placeholders.
-
-```json
-{
-  "system": {
-    "hostname": "{{hostname}}",
-    "systemname": "{{systemname}}"
-  },
-  "wireless": {
-    "ssid": "{{ssid}}"
-  }
-}
-```
-
-Available variables:
-- `{{hostname}}` - e.g., "tw05-north"
-- `{{systemname}}` - e.g., "tw05-north"
-- `{{ssid}}` - device-specific (see below)
-- `{{tower}}` - raw tower number, e.g., "5"
-- `{{tower_padded}}` - zero-padded, e.g., "05"
-- `{{direction}}` - lowercase, e.g., "north"
-- `{{direction_upper}}` - uppercase, e.g., "NORTH"
+[Read this topic](plan-ap-config--template-variables.md).
 
 ### SSID Generation by Device Type
 
-| Device Type | SSID Format | Example |
-|-------------|-------------|---------|
-| Tachyon     | `{{direction_upper}}` | `NORTH` |
-| Cambium     | `tw{{tower_padded}}-{{direction}}` | `tw05-north` |
+[Read this topic](plan-ap-config--template-variables.md).
 
 ## API Design
+
 
 ### New Endpoint
 
@@ -103,87 +76,29 @@ POST /api/ports/{port_number}/apply-mode
 - No AP config template found → 404
 - Device rejected config → 500 with device error
 
+
 ## Backend Components
+
+[Read this topic](plan-ap-config--backend-components.md).
 
 ### 1. Config Template Loader (new module: `provisioner/ap_config.py`)
 
-```python
-class APConfigManager:
-    def get_ap_template(device_type: str, model: str = None) -> Path
-    def render_template(template: dict, variables: dict) -> dict
-    def generate_naming(tower: int, ap: int) -> dict
-```
-
-### 2. API Endpoint (in `provisioner/web/api.py`)
-
-- Validates port has a provisioned device
-- Loads AP template for device type
-- Renders template with variables
-- Gets handler for device type
-- Connects to device and applies config
-- Returns result
-
-### 3. Handler Updates
-
-Handlers already have `apply_config()` - no changes needed.
-May need to add reconnect logic if device was idle.
+[Read this topic](plan-ap-config--backend-components.md).
 
 ## Frontend Components
 
+[Read this topic](plan-ap-config--frontend-components.md).
+
 ### 1. Port Card Enhancement
 
-After successful provisioning, show:
-```
-[Configure as AP]  [Re-provision]
-```
-
-### 2. AP Config Modal
-
-```
-┌─────────────────────────────────────┐
-│  Configure as Access Point          │
-├─────────────────────────────────────┤
-│                                     │
-│  Tower Number: [___] (1-99)         │
-│                                     │
-│  Direction:                         │
-│    [North] [South] [East] [West]    │
-│                                     │
-│  Preview:                           │
-│    Hostname: tw05-north             │
-│    SSID: NORTH (Tachyon)            │
-│                                     │
-│  [Cancel]            [Apply Config] │
-└─────────────────────────────────────┘
-```
-
-### 3. Progress/Result Display
-
-Show spinner during config apply, then success/error message.
+[Read this topic](plan-ap-config--frontend-components.md).
 
 ## Implementation Order
 
-1. **Phase 1: Backend**
-   - [ ] Create `ap_config.py` module with template loading/rendering
-   - [ ] Add API endpoint `/api/ports/{port}/apply-mode`
-   - [ ] Add reconnect logic for idle devices
-
-2. **Phase 2: Config Templates**
-   - [ ] Create example AP config template for Tachyon
-   - [ ] Create example AP config template for Cambium
-   - [ ] Document template variable syntax
-
-3. **Phase 3: Frontend**
-   - [ ] Add "Configure as AP" button to port card (post-provisioning)
-   - [ ] Create AP config modal component
-   - [ ] Wire up API call and result handling
-
-4. **Phase 4: Testing**
-   - [ ] Test with Tachyon device
-   - [ ] Test with Cambium device
-   - [ ] Test error cases (no template, device offline, invalid input)
+[Read this topic](plan-ap-config--implementation-order.md).
 
 ## Decisions
+
 
 1. **Tower Number Range**: Two digits (tw01-tw99)
 2. **Reboot After Config**: Yes - trigger device reboot after AP config applied
