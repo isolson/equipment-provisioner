@@ -18,6 +18,7 @@ class RebootResult:
     status: ActionStatus
     timings: Dict[str, float]
     readbacks: Dict[str, Optional[str]]
+    snapshot: Dict[str, Optional[str]]
     error: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -27,16 +28,37 @@ class RebootResult:
 
 
 async def reboot_and_verify(handler, timeout: int = 180, dry_run: bool = False) -> RebootResult:
-    """Reboot once and verify matching firmware read-backs within timeout.
+    """Reboot once and verify identity and firmware within one time budget.
 
-    A timeout while waiting or reading is ``unknown`` because the reboot may
-    have completed after this caller stopped waiting. Dry-run checks login and
-    reachability, then compares the same two firmware read-backs without reboot.
+    A timeout or rejected reboot request is ``unknown`` because the request may
+    have reached the radio. Dry-run checks login and records the pre-action
+    snapshot without rebooting. A reboot is verified only when the same radio
+    returns and both firmware read-backs match the snapshot.
     """
     started = monotonic()
     deadline = started + timeout
     timings: Dict[str, float] = {}
-    readbacks: Dict[str, Optional[str]] = {"device_info_firmware": None, "firmware_version": None}
+    readbacks: Dict[str, Optional[str]] = {
+        "serial_number": None,
+        "mac_address": None,
+        "device_info_firmware": None,
+        "firmware_version": None,
+    }
+    snapshot: Dict[str, Optional[str]] = {
+        "serial_number": None,
+        "mac_address": None,
+        "firmware_version": None,
+    }
+
+    def capture_info(info, target):
+        target["serial_number"] = info.serial_number
+        target["mac_address"] = info.mac_address
+        target["firmware_version"] = info.firmware_version
+
+    def same_device():
+        identity_fields = ("serial_number", "mac_address")
+        known = [key for key in identity_fields if snapshot[key]]
+        return bool(known) and all(snapshot[key] == readbacks[key] for key in known)
 
     async def timed(name, awaitable, limit=None):
         mark = monotonic()
@@ -49,26 +71,43 @@ async def reboot_and_verify(handler, timeout: int = 180, dry_run: bool = False) 
 
     try:
         if not await timed("connect", handler.connect(), timeout):
-            return RebootResult(ActionStatus.FAILED, timings, readbacks, "login or connection failed")
+            return RebootResult(ActionStatus.FAILED, timings, readbacks, snapshot, "login or connection failed")
 
-        if not dry_run:
-            if not await timed("reboot", handler.reboot(), timeout):
-                return RebootResult(ActionStatus.FAILED, timings, readbacks, "reboot command failed")
-            if not await timed("wait_for_reboot", handler.wait_for_reboot(timeout=max(1, int(deadline - monotonic()))), timeout):
-                return RebootResult(ActionStatus.FAILED, timings, readbacks, "radio did not return before timeout")
+        before = await timed("snapshot", handler.get_info(), timeout)
+        capture_info(before, snapshot)
+        if not same_snapshot_available(snapshot):
+            return RebootResult(
+                ActionStatus.UNKNOWN, timings, readbacks, snapshot,
+                "pre-action identity or firmware is unavailable",
+            )
+
+        if dry_run:
+            return RebootResult(ActionStatus.VERIFIED, timings, readbacks, snapshot)
+
+        if not await timed("reboot", handler.reboot(), timeout):
+            return RebootResult(
+                ActionStatus.UNKNOWN, timings, readbacks, snapshot,
+                "reboot request was not confirmed; outcome is unknown",
+            )
+        if not await timed("wait_for_reboot", handler.wait_for_reboot(timeout=max(1, int(deadline - monotonic()))), timeout):
+            return RebootResult(ActionStatus.FAILED, timings, readbacks, snapshot, "radio did not return before timeout")
+        if not await timed("reconnect", handler.connect(), timeout):
+            return RebootResult(ActionStatus.FAILED, timings, readbacks, snapshot, "login failed after reboot")
 
         info = await timed("read_info", handler.get_info(), timeout)
+        readbacks["serial_number"] = info.serial_number
+        readbacks["mac_address"] = info.mac_address
         readbacks["device_info_firmware"] = info.firmware_version
         readbacks["firmware_version"] = await timed("read_firmware", handler.get_firmware_version(), timeout)
-        if not readbacks["device_info_firmware"] or not readbacks["firmware_version"]:
-            return RebootResult(ActionStatus.UNKNOWN, timings, readbacks, "firmware read-back is unavailable")
-        if readbacks["device_info_firmware"] != readbacks["firmware_version"]:
-            return RebootResult(ActionStatus.FAILED, timings, readbacks, "firmware read-backs differ")
-        return RebootResult(ActionStatus.VERIFIED, timings, readbacks)
+        if not same_device():
+            return RebootResult(ActionStatus.FAILED, timings, readbacks, snapshot, "radio identity changed after reboot")
+        if readbacks["device_info_firmware"] != snapshot["firmware_version"] or readbacks["firmware_version"] != snapshot["firmware_version"]:
+            return RebootResult(ActionStatus.FAILED, timings, readbacks, snapshot, "firmware read-backs do not match the pre-action snapshot")
+        return RebootResult(ActionStatus.VERIFIED, timings, readbacks, snapshot)
     except asyncio.TimeoutError:
-        return RebootResult(ActionStatus.UNKNOWN, timings, readbacks, "operation timed out; outcome is unknown")
+        return RebootResult(ActionStatus.UNKNOWN, timings, readbacks, snapshot, "operation timed out; outcome is unknown")
     except Exception as exc:
-        return RebootResult(ActionStatus.UNKNOWN, timings, readbacks, f"operation could not be verified: {type(exc).__name__}")
+        return RebootResult(ActionStatus.UNKNOWN, timings, readbacks, snapshot, f"operation could not be verified: {type(exc).__name__}")
     finally:
         mark = monotonic()
         try:
@@ -77,3 +116,11 @@ async def reboot_and_verify(handler, timeout: int = 180, dry_run: bool = False) 
             pass
         timings["disconnect"] = round(monotonic() - mark, 3)
         timings["total"] = round(monotonic() - started, 3)
+
+
+def same_snapshot_available(snapshot: Dict[str, Optional[str]]) -> bool:
+    """Return whether the pre-action read has a stable identity and firmware."""
+    return bool(
+        snapshot.get("firmware_version")
+        and (snapshot.get("serial_number") or snapshot.get("mac_address"))
+    )
