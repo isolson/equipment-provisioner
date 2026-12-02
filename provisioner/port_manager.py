@@ -726,10 +726,6 @@ class PortManager:
             state.clean_netinstall_blocked = False
             return True
 
-    def take_netinstall_selection_if_armed(self, port_num: int) -> Optional[Tuple[str, str]]:
-        """Consume a selection at BOOTP time and reserve the port."""
-        return self.take_netinstall_selection(port_num)
-
     BOOTP_SNIFF_WINDOW_SEC = 60
     async def start_bootp_listeners(self) -> None:
         """Spawn one long-running BOOTP sniffer per enabled port.
@@ -2296,6 +2292,7 @@ class PortManager:
             "device_model": state.device_model,
             "firmware_version": state.firmware_version,
             "provisioning": state.provisioning,
+            "clean_netinstall_blocked": state.clean_netinstall_blocked,
             "netinstall_class": state.netinstall_class if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
             "netinstall_version": state.netinstall_version if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
             "netinstall_expires_at": state.netinstall_expires_at if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,

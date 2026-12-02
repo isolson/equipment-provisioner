@@ -309,7 +309,7 @@ class Provisioner:
 
         # Run as a cancellable task; mirror _on_port_device_detected behavior
         # so unexpected unplug during the long Netinstall window cleans up.
-        selection = self.port_manager.take_netinstall_selection_if_armed(port_num)
+        selection = self.port_manager.take_netinstall_selection(port_num)
         if selection and selection[0] == "clean":
             task = asyncio.create_task(_run_clean_netinstall(self, port_num, selection[1]))
         else:

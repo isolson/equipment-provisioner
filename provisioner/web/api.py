@@ -576,7 +576,11 @@ async def netinstall_device(
 
 @router.post("/netinstall-class", response_model=ProvisionResponse)
 async def set_netinstall_class_endpoint(req: NetinstallClassRequest, request: Request):
-    """Arm or cancel the clean Netinstall selection for one port."""
+    """Arm or cancel the clean Netinstall selection for one port.
+
+    An expired selection blocks BOOTP on that port until the operator cancels
+    it or arms a new selection.
+    """
     provisioner = request.app.state.provisioner
     pm = getattr(provisioner, "port_manager", None) if provisioner else None
     if pm is None or req.port_number not in pm.port_states:
