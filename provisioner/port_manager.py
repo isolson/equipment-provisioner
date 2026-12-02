@@ -248,6 +248,10 @@ class PortState:
     last_provisioned_mac: Optional[str] = None  # MAC of the last successfully provisioned device — cooldown is bypassed when a different MAC appears
     last_bootp_fired_at: Optional[float] = None  # Timestamp of last BOOTP-triggered Netinstall fire — gates short retry cooldown regardless of outcome
     last_bootp_fired_mac: Optional[str] = None  # MAC from the last BOOTP-triggered Netinstall fire
+    netinstall_class: Optional[str] = None
+    netinstall_version: Optional[str] = None
+    netinstall_expires_at: Optional[float] = None
+    clean_netinstall_blocked: bool = False
     expecting_reboot: bool = False  # True during planned reboots (firmware updates)
     provisioning_task: Optional[asyncio.Task] = None  # Reference to active provisioning task for cancellation
     link_down_grace_task: Optional[asyncio.Task] = None  # Delayed cancel task for link flaps during provisioning
@@ -368,6 +372,7 @@ class PortManager:
         # (port_number, client_mac). Used to auto-trigger Netinstall without
         # the tech having to click the UI button.
         self._on_device_in_bootp: List[Callable[[int, str], Awaitable[None]]] = []
+        self._netinstall_selection_lock = threading.Lock()
         self._bootp_listener_tasks: Dict[int, asyncio.Task] = {}
 
         self._running = False
@@ -678,6 +683,53 @@ class PortManager:
         """
         self._on_device_in_bootp.append(callback)
 
+    def arm_netinstall(self, port_num: int, version: str, expires_at: float) -> bool:
+        """Arm one clean Netinstall selection unless the port is busy."""
+        with self._netinstall_selection_lock:
+            state = self.port_states.get(port_num)
+            if state is None or state.provisioning:
+                return False
+            state.netinstall_class = "clean"
+            state.netinstall_version = version
+            state.netinstall_expires_at = expires_at
+            state.clean_netinstall_blocked = False
+            return True
+
+    def take_netinstall_selection(self, port_num: int) -> Optional[Tuple[str, str]]:
+        """Atomically consume a live selection and claim the port."""
+        with self._netinstall_selection_lock:
+            state = self.port_states.get(port_num)
+            if state is None or state.provisioning:
+                return None
+            if state.netinstall_class != "clean" or not state.netinstall_version:
+                return None
+            selected = (state.netinstall_class, state.netinstall_version)
+            expired = state.netinstall_expires_at is None or state.netinstall_expires_at <= time.time()
+            state.netinstall_class = None
+            state.netinstall_version = None
+            state.netinstall_expires_at = None
+            if expired:
+                state.clean_netinstall_blocked = True
+                return None
+            state.provisioning = True
+            state.clean_netinstall_blocked = True
+            return selected
+
+    def cancel_netinstall(self, port_num: int) -> bool:
+        with self._netinstall_selection_lock:
+            state = self.port_states.get(port_num)
+            if state is None or state.provisioning:
+                return False
+            state.netinstall_class = None
+            state.netinstall_version = None
+            state.netinstall_expires_at = None
+            state.clean_netinstall_blocked = False
+            return True
+
+    def take_netinstall_selection_if_armed(self, port_num: int) -> Optional[Tuple[str, str]]:
+        """Consume a selection at BOOTP time and reserve the port."""
+        return self.take_netinstall_selection(port_num)
+
     BOOTP_SNIFF_WINDOW_SEC = 60
     async def start_bootp_listeners(self) -> None:
         """Spawn one long-running BOOTP sniffer per enabled port.
@@ -766,6 +818,10 @@ class PortManager:
                 logger.debug(
                     f"Port {port_num} BOOTP from {mac} ignored — provisioning in flight"
                 )
+                continue
+
+            if state.clean_netinstall_blocked:
+                logger.info("BOOTP on port %s ignored during clean Netinstall window", port_num)
                 continue
 
             # A successful run intentionally preserves COMPLETE/checklist state
@@ -2240,6 +2296,9 @@ class PortManager:
             "device_model": state.device_model,
             "firmware_version": state.firmware_version,
             "provisioning": state.provisioning,
+            "netinstall_class": state.netinstall_class if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
+            "netinstall_version": state.netinstall_version if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
+            "netinstall_expires_at": state.netinstall_expires_at if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
             "link_speed": state.link_speed,
             "waiting_for_boot": state.waiting_for_boot,
             "boot_wait_remaining": (

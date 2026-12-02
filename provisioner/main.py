@@ -291,7 +291,7 @@ class Provisioner:
         gates that _on_port_device_detected uses). Runs the same Netinstall
         pipeline the manual UI button triggers via /api/netinstall.
         """
-        from .web.api import _run_netinstall
+        from .web.api import _run_netinstall, _run_clean_netinstall
 
         logger.info(
             f"Auto-Netinstall triggered on port {port_num} for {mac} — starting pipeline"
@@ -309,7 +309,15 @@ class Provisioner:
 
         # Run as a cancellable task; mirror _on_port_device_detected behavior
         # so unexpected unplug during the long Netinstall window cleans up.
-        task = asyncio.create_task(_run_netinstall(self, port_num))
+        selection = self.port_manager.take_netinstall_selection_if_armed(port_num)
+        if selection and selection[0] == "clean":
+            task = asyncio.create_task(_run_clean_netinstall(self, port_num, selection[1]))
+        else:
+            state = self.port_manager.port_states.get(port_num)
+            if state and state.clean_netinstall_blocked:
+                logger.info("Clean Netinstall selection on port %s cannot start; gateway flow is suppressed", port_num)
+                return
+            task = asyncio.create_task(_run_netinstall(self, port_num))
         if port_num in self.port_manager.port_states:
             self.port_manager.port_states[port_num].provisioning_task = task
 
@@ -331,6 +339,11 @@ class Provisioner:
             f"Device detected on port {port_num}: {device_type}"
             f"{' at ' + device_ip if device_ip else ' (passive/no-IP)'}"
         )
+        state = self.port_manager.port_states.get(port_num)
+        if state and state.clean_netinstall_blocked:
+            state.clean_netinstall_blocked = False
+            logger.info("Post-Netinstall detection on port %s is isolated from gateway provisioning", port_num)
+            return
 
         # Wake display if configured.  Don't gate on is_sleeping(): native
         # X DPMS can turn off the screen without our knowledge, and wake()
