@@ -4,6 +4,8 @@ destroy table inet field_kit
 table inet field_kit {
     chain input {
         type filter hook input priority filter; policy accept;
+        iifname "lte0" ct state established,related accept
+        iifname "lte0" drop
         iifname "device0" tcp dport 8080 drop
         iifname != "wg-management" tcp dport 8080 drop
     }
