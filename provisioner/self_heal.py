@@ -90,7 +90,10 @@ async def reboot_and_verify(handler, timeout: int = 180, dry_run: bool = False) 
                 "reboot request was not confirmed; outcome is unknown",
             )
         if not await timed("wait_for_reboot", handler.wait_for_reboot(timeout=max(1, int(deadline - monotonic()))), timeout):
-            return RebootResult(ActionStatus.FAILED, timings, readbacks, snapshot, "radio did not return before timeout")
+            return RebootResult(
+                ActionStatus.UNKNOWN, timings, readbacks, snapshot,
+                "radio did not return before timeout; outcome is unknown",
+            )
         if not await timed("reconnect", handler.connect(), timeout):
             return RebootResult(ActionStatus.FAILED, timings, readbacks, snapshot, "login failed after reboot")
 

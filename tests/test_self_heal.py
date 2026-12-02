@@ -44,6 +44,17 @@ async def test_wait_timeout_is_unknown():
 
 
 @pytest.mark.asyncio
+async def test_wait_returning_false_is_unknown():
+    handler = make_handler()
+    async def wait_expired(timeout=180):
+        return False
+    handler.wait_for_reboot = wait_expired
+    result = await reboot_and_verify(handler, timeout=1)
+    assert result.status is ActionStatus.UNKNOWN
+    assert result.error == "radio did not return before timeout; outcome is unknown"
+
+
+@pytest.mark.asyncio
 async def test_different_readbacks_fail_verification():
     handler = make_handler()
     original = handler.get_firmware_version
