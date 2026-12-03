@@ -75,9 +75,8 @@ A device plugged into a VLAN-isolated port is detected by `port_manager`, classi
 - **Behavior layer (well isolated, keep it that way):** each vendor's logic lives entirely in `handlers/{vendor}.py` (+ `firmware_sources/{vendor}.py` + `configs/templates/{vendor}/`). No handler imports another. The provisioning *order* is decided by handler **properties**, never by `if vendor ==` in the engine.
 - **Registration layer:** `provisioner/vendor_registry.py` owns vendor metadata in `VendorSpec` entries. Handler/firmware maps, defaults, IPs and UI/API/CLI lists derive from it. `DeviceType` remains explicit and is checked against the registry. Detection signatures and probes remain shared code.
 
-The provisioning north star is separate from vendor enumeration: every
-supported radio starts with the verified SM baseline, then may be explicitly
-elevated to AP or PTP with a role-specific profile. A model's AP capture is
+Use the verified SM baseline for the detected model. Offer AP or PTP only
+when the transition is qualified for the exact model and firmware. A model's AP capture is
 process evidence for that role, not a canonical template. It must not become
 the default config for another model in the same firmware family. See
 `docs/PROVISIONING_NORTH_STAR.md`.
