@@ -525,6 +525,9 @@ async def netinstall_device(
     if not provisioner:
         raise HTTPException(status_code=503, detail="Provisioner not available")
 
+    if not provisioner.config.features.netinstall_enabled:
+        raise HTTPException(status_code=403, detail="Netinstall is disabled")
+
     port_manager = provisioner.port_manager
     if not port_manager:
         raise HTTPException(status_code=503, detail="Port manager not available")

@@ -1,0 +1,28 @@
+# Field kit profile. Set interface names and management tunnel values per kit.
+network:
+  interface: device0
+  mode: simple
+  scan_delay: 10
+  device_boot_timeout: 90
+
+ports:
+  local_ip: 169.254.1.2
+
+simple_mode:
+  subnet: 192.168.88.0/24
+
+provisioning:
+  auto_provision: false
+
+features:
+  netinstall_enabled: false
+
+data:
+  local_path: /var/lib/provisioner/repo
+
+gpio:
+  enabled: false
+
+analytics:
+  enabled: false
+

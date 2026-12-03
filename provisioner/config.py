@@ -303,6 +303,7 @@ class FeaturesConfig(BaseModel):
     device_overrides: bool = False      # MAC-based device override provisioning
     apply_config_ubiquiti: bool = False # Ubiquiti config application
     apply_config_tarana: bool = False   # Tarana config application (stub)
+    netinstall_enabled: bool = True      # Manual and automatic MikroTik Netinstall
 
 
 class ProvisioningConfig(BaseModel):
@@ -315,6 +316,7 @@ class ProvisioningConfig(BaseModel):
     configs exactly as before role overlays existed.
     """
     default_role: Optional[str] = None
+    auto_provision: bool = True
 
 
 class TaranaDeviceConfig(BaseModel):

@@ -8,6 +8,43 @@ This is the lower-friction SKU — no rackmount switch, no per-port VLAN
 configuration. Same codebase as the multi-port deployment; the only switch
 is `network.mode: simple` in config.
 
+## Field kit profile
+
+Use `configs/field-kit.yaml` for the field kit. It disables automatic
+provisioning and Netinstall. Simple mode assigns `192.168.88.11/32` for the
+factory hEX S. After apply, `mikrotik_business.py` adds
+`192.168.10.254/32` to the device interface with `noprefixroute`. This avoids
+adding a connected `192.168.10.0/24` route to the kit. The kit does not use
+that prefix as its scan subnet.
+
+The host isolation files are `configs/field-kit-wg.conf` and
+`configs/field-kit.nft`. Generate the WireGuard private key on the kit and
+keep it at `/etc/wireguard/field-kit.key` with mode `600`. The `PostUp` line
+loads the key from that file, so do not copy the key into the config. Then
+replace the peer placeholders with the approved management-only peer
+values. Set the actual device and LTE interface names in the nftables file
+before loading it. The firewall drops forwarded traffic and permits the
+provisioner UI on port 8080 only through `wg-management`.
+
+### Operator lab procedure
+
+Run these checks on a lab kit with a lab hEX S. Agents do not run this
+procedure.
+
+1. Load the field-kit profile and isolation rules. Confirm the device port
+   has source address `192.168.88.11/32`, and the default route uses LTE.
+2. Connect the factory hEX S. From the device interface, verify that
+   `192.168.88.1` answers when sourced from `192.168.88.11`.
+3. Apply the approved lab profile. Verify the handler adds
+   `192.168.10.254/32` with `noprefixroute`, then verify `192.168.10.1`
+   answers through that source.
+4. From a host on the lab WireGuard peer, verify the UI on port 8080 loads.
+   From the device port and LTE side, verify that port 8080 is blocked.
+5. Verify packets cannot forward between the device port and WireGuard or
+   LTE, and confirm the WireGuard route table contains only the management
+   prefix. Record the interface names, routes, firewall counters, and test
+   results in the lab record.
+
 ## Hardware
 
 - ThinkPad Yoga (or similar x86 laptop running Linux).

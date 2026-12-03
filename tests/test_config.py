@@ -671,6 +671,7 @@ features:
             "device_overrides": False,
             "apply_config_ubiquiti": False,
             "apply_config_tarana": False,
+            "netinstall_enabled": True,
         }
 
 

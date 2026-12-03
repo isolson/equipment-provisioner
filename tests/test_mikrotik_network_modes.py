@@ -83,6 +83,24 @@ async def test_missing_readback_never_passes():
     assert not all(result["checks"].values())
 
 
+@pytest.mark.asyncio
+async def test_business_post_apply_source_uses_host_route_without_connected_subnet(monkeypatch):
+    from types import SimpleNamespace
+    from provisioner.handlers import mikrotik_business
+
+    process = SimpleNamespace(returncode=0, communicate=AsyncMock())
+    run = AsyncMock(return_value=process)
+    monkeypatch.setattr(mikrotik_business.asyncio, "create_subprocess_exec", run)
+
+    await mikrotik_business.ensure_source(handler())
+
+    run.assert_awaited_once_with(
+        "ip", "address", "replace", "192.168.10.254/32", "dev", "test0",
+        "noprefixroute", stdout=mikrotik_business.asyncio.subprocess.PIPE,
+        stderr=mikrotik_business.asyncio.subprocess.PIPE,
+    )
+
+
 def test_switch_profile_has_no_routing_or_dhcp_server():
     from provisioner.handlers.mikrotik_business import profile_text
     text = profile_text("switch")

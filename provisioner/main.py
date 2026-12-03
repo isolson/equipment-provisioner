@@ -176,7 +176,8 @@ class Provisioner:
         )
         await self.port_manager.setup()
         self.port_manager.on_device_detected(self._on_port_device_detected)
-        self.port_manager.on_device_in_bootp(self._on_port_device_in_bootp)
+        if self.config.features.netinstall_enabled:
+            self.port_manager.on_device_in_bootp(self._on_port_device_in_bootp)
 
         # Initialize telemetry
         telemetry.init(self.config.analytics)
@@ -342,6 +343,10 @@ class Provisioner:
             await display.wake()
             from .web.websocket import notify_display_state
             await notify_display_state(sleeping=False)
+
+        if not self.config.provisioning.auto_provision:
+            logger.info("Automatic provisioning is disabled; device is ready for manual start")
+            return
 
         handler_class = (
             self.handler_manager.handler_class_for(device_type)
