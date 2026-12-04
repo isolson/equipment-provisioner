@@ -3,10 +3,36 @@
 GPEN21 SwOS Lite bench results are recorded in [GPEN21 SwOS Lite](gpen21-swos-lite.md).
 
 The Business router and Business switch profiles implement the business VLAN
-policy on the E60iUGS ARM hEX S running RouterOS 7.23.5. Other boards remain
-unqualified in this provisioner. Select **Wired modes**, inspect the device,
-choose its role, and apply. The executor reads the configuration back before
-reporting success.
+policy on the E60iUGS ARM hEX S. Other boards remain unqualified in this
+provisioner. Select **Wired modes**, inspect the device, choose its role, and
+apply. The executor reads the configuration back before reporting success.
+
+## Allowed RouterOS releases
+
+The profiles accept two RouterOS releases:
+
+- 7.23.5, the bench-qualified release.
+- The latest stable release that the firmware checker knows.
+
+The MikroTik firmware source reads the latest stable release from
+`upgrade.mikrotik.com` on each firmware check, whatever channel the host
+config selects. The value lives in memory only. After a service start, the
+first check runs about 10 seconds later. The firmware checker and its
+`mikrotik` source must be enabled in `/etc/provisioner/config.yaml`.
+
+If the checker has not reached MikroTik (offline, disabled, or not run yet),
+the latest stable release is unknown. Then only 7.23.5 is allowed, and the
+refusal message says so. Any other release is refused. A suffix such as
+`7.23.8 (long-term)` is read as `7.23.8`.
+
+Allowing a release is not hardware qualification. The page offers a role
+only when a bench manifest for the exact model and release records the
+transition. No bench capture exists for a release after 7.23.5, so the page
+offers no role on it. To run the first transitions at the bench, the operator
+sets a bench override for that exact release (see
+[Bench override for the first run](BENCH_EVIDENCE.md#bench-override-for-the-first-run)).
+The [evidence record](../bench-evidence/mikrotik/hEX_S/7.23.5/capture-summary.md)
+stays at 7.23.5 until a new capture is committed.
 
 ## Policy and port map
 
@@ -27,6 +53,13 @@ reporting success.
   business IPv6 policy is defined.
 - Syslog and NTP target **100.126.15.28**. DNS uses 100.126.15.20 and 9.9.9.9.
   The router includes the standard UniFi DHCP option 43 and inform-port remap.
+- **Interim exception (router only):** until the wghub01 WireGuard
+  aggregator exists ([Ops issue #666](https://github.com/sixtyops/treehouse-architecture/issues/666)),
+  SSH is also accepted from server VLAN 15 (`100.126.15.0/24`) over the WAN.
+  The input rule sits before the final drop, and the SSH service lists both
+  `192.168.10.0/24` and `100.126.15.0/24`. Winbox and HTTPS stay Internal-only.
+  This deviates from the business standard's "no management from WAN" by
+  operator decision; remove it when the aggregator is live.
 - Current device credentials are retained. Identity is serial-bound and
   unassigned; no customer, site slot or inventory claim is created.
 
