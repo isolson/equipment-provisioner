@@ -370,6 +370,22 @@ async def cmd_reboot(args):
         await handler.disconnect()
 
 
+async def cmd_reboot_verify(args):
+    """Run the bounded self-heal reboot action."""
+    import getpass
+    import json
+    from .self_heal import reboot_and_verify
+
+    password = getpass.getpass("Device password: ")
+    handler = await get_handler(args.ip, args.type, args.username, password)
+    if not handler:
+        raise SystemExit(1)
+    result = await reboot_and_verify(handler, timeout=args.timeout, dry_run=args.dry_run)
+    console.print(json.dumps(result.to_dict(), sort_keys=True))
+    if result.status.value != "verified":
+        raise SystemExit(1)
+
+
 async def get_handler(ip: str, device_type: str, username: str, password: str, mock: bool = False):
     """Get the appropriate handler for a device type."""
     from .handler_manager import HandlerManager, provisionable_device_types
@@ -569,6 +585,16 @@ def build_parser():
     reboot_parser.add_argument("--timeout", type=int, default=180, help="Wait timeout in seconds")
     reboot_parser.add_argument("--yes", "-y", action="store_true", help="Skip confirmation")
 
+    verify_reboot_parser = subparsers.add_parser(
+        "reboot-verify", help="Reboot once and verify the radio returns"
+    )
+    verify_reboot_parser.add_argument("ip", help="Device IP address")
+    verify_reboot_parser.add_argument("--type", "-t", required=True,
+                                      help="Device type ({})".format(", ".join(device_types)))
+    verify_reboot_parser.add_argument("--username", "-u", default="admin", help="Device username")
+    verify_reboot_parser.add_argument("--timeout", type=int, default=180, help="Action timeout in seconds")
+    verify_reboot_parser.add_argument("--dry-run", action="store_true", help="Check login and read-backs without rebooting")
+
     # Test command (mock device)
     test_parser = subparsers.add_parser("test", help="Test provisioning with mock device")
     test_parser.add_argument("--device-type", "-t", default="cambium",
@@ -603,6 +629,7 @@ def main():
         "firmware": cmd_firmware,
         "provision": cmd_provision,
         "reboot": cmd_reboot,
+        "reboot-verify": cmd_reboot_verify,
         "test": cmd_test,
     }
 
