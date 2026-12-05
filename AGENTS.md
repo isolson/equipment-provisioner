@@ -199,6 +199,8 @@ Only use `config_after_all_firmware` when config changes make the device unreach
 
 ## Read before changing
 
+Fable reviewers use the [UI review checks](https://github.com/isolson/agentic-processes/blob/master/docs/ui-review-checks.md) as a checklist for web UI mockups and pages.
+
 - Handlers, models, and vendors: `docs/HANDLER_DEVELOPMENT.md`. Single-vendor builds use `PROVISIONER_VENDORS=<vendor>` in the service environment (operator only).
 - Cross-vendor refactors: `docs/ARCHITECTURE_ISOLATION_REVIEW.md` and `docs/epic-vendor-isolation-refactor.md`.
 - UI: load `.claude/skills/frontend-design/SKILL.md` for `provisioner/web/templates/` work; `STANDARDS.md` section 3 takes precedence. Read `STANDARDS.md` for interface binding and VLAN isolation too.
