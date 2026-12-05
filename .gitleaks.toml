@@ -8,7 +8,12 @@ useDefault = true
 [[allowlists]]
 description = "SHA-256 source hashes. The line label contains 'credential', so generic-api-key matches a file hash."
 targetRules = ["generic-api-key"]
-paths = ['''^docs/cambium-validation-2026-09-10\.md$''']
+# The final-handoff page existed only in commit 004978c, but gitleaks scans
+# that commit, so it needs the same allowlist.
+paths = [
+  '''^docs/cambium-validation-2026-09-10\.md$''',
+  '''^docs/cambium-validation-2026-09-10--final-handoff\.md$''',
+]
 
 [[allowlists]]
 description = "Vendored Brady Web SDK bundle. The match is the public Firebase web config of the Brady SDK, not a key of this project. Two rules match the same value."
