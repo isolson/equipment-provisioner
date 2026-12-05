@@ -1,12 +1,9 @@
 # Ops configuration handoff for the bench provisioner
 
-Use Ops as the owner of infrastructure intent, hardware profiles, rendering,
-and network policy. The provisioner detects the physical unit, requests the
-selected configuration, applies it through its vendor handler, and verifies
-live state. Do not copy Ops address calculations or hardware tables here.
+**Status:** This source review identified a render API and a gap in the end-to-end handoff on 2026-09-10. The provisioner has no client for the proposed Ops executor job flow. The source review included no production deployment or live apply.
 
-Status: source review and proposed API extension, 2026-09-10. No production
-API deployment or live generated-config application was performed.
+Keep Ops as the owner of infrastructure intent, hardware profiles, rendering,
+and network policy. Do not copy Ops address calculations or hardware tables here.
 
 ## Existing authority
 
@@ -41,7 +38,12 @@ Do not poll the config list for the newest matching name and apply it. Bind a
 job to an exact device and immutable render ID. Poll job status only; fetching
 a configuration must not itself reset, enroll or configure a device.
 
-## Proposed extension (not implemented endpoints)
+## Target state (not yet built)
+
+2026-12-03 | [#206](https://github.com/isolson/equipment-provisioner/issues/206)
+
+The provisioner identifies the unit, requests the selected Ops configuration,
+applies it through the vendor handler, and verifies the result.
 
 Extend the Ops contract with an executor job resource under
 `/provisioning/executor-jobs`. Reuse its renderer and hardware resolver.
@@ -70,7 +72,7 @@ Extend the Ops contract with an executor job resource under
    results. Failed or interrupted execution never claims completion. Retain
    only the digest and contract-redacted evidence after the job.
 
-## Hardware and qualification blockers
+### Hardware and qualification blockers
 
 - Ops maps the alias `hEX S` to RB760iGS. Our unit is E60iUGS ARM. Add an exact
   E60iUGS profile and disambiguate the alias before any Ops-generated import.
