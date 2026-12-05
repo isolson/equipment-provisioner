@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 import tarfile
 import uuid
 from datetime import datetime
@@ -140,6 +141,12 @@ class ProvisionResponse(BaseModel):
 class NetinstallRequest(BaseModel):
     """Request to run Netinstall on a port (MikroTik BOOTP mode)."""
     port_number: int
+
+
+class NetinstallClassRequest(BaseModel):
+    port_number: int
+    netinstall_class: str
+    version: Optional[str] = None
 
 
 class ApplyModeRequest(BaseModel):
@@ -570,6 +577,47 @@ async def netinstall_device(
     )
 
 
+@router.post("/netinstall-class", response_model=ProvisionResponse)
+async def set_netinstall_class_endpoint(req: NetinstallClassRequest, request: Request):
+    """Arm or cancel the clean Netinstall selection for one port.
+
+    An expired selection blocks BOOTP on that port until the operator cancels
+    it or arms a new selection.
+    """
+    provisioner = request.app.state.provisioner
+    pm = getattr(provisioner, "port_manager", None) if provisioner else None
+    if pm is None or req.port_number not in pm.port_states:
+        raise HTTPException(status_code=404, detail="Port not found")
+    if req.netinstall_class == "cancel":
+        if not pm.cancel_netinstall(req.port_number):
+            raise HTTPException(status_code=409, detail="Port is busy")
+        return ProvisionResponse(success=True, message="Clean Netinstall cancelled")
+    if req.netinstall_class != "clean":
+        raise HTTPException(status_code=400, detail="Unknown Netinstall class")
+    if not req.version or not re.fullmatch(r"\d+(?:\.\d+)+", req.version):
+        raise HTTPException(status_code=400, detail="Invalid RouterOS version")
+    fw_dir = provisioner.firmware_manager.firmware_path / "mikrotik"
+    packages = _select_npk_for_version(fw_dir, req.version)
+    if not packages:
+        raise HTTPException(status_code=400, detail="RouterOS packages for this version are missing")
+    if not pm.arm_netinstall(req.port_number, req.version, time.time() + 1800):
+        raise HTTPException(status_code=409, detail="Port is busy")
+    return ProvisionResponse(success=True, message=f"Clean Netinstall armed for RouterOS {req.version}")
+
+
+def _select_npk_for_version(firmware_dir: Path, version: str) -> List[str]:
+    """Return every RouterOS architecture package for one exact version."""
+    selected = []
+    for path in firmware_dir.glob("*.npk"):
+        match = _NPK_NAME_RE.match(path.name)
+        if not match or match.group("package").lower() != "routeros":
+            continue
+        found_version = match.group("version_after_arch") or match.group("version_first")
+        if found_version == version:
+            selected.append(str(path))
+    return sorted(selected)
+
+
 def _ship_ready_issues(readback: Dict[str, Any]) -> List[str]:
     """Contract rule 5: the register readback must show a unit with no past
     life before it ships. (`business-router` hardware classes are excepted
@@ -616,6 +664,30 @@ def _mikrotik_netinstall_label_payload(config, info) -> Optional[Dict[str, Any]]
         "model": getattr(info, "model", None) or "",
         "copies": getattr(printer, "copies", 1),
     }
+
+
+async def _run_clean_netinstall(provisioner, port_number: int, version: str):
+    """Flash only the selected RouterOS version and leave factory config."""
+    from provisioner.handlers.mikrotik import MikrotikHandler
+    from provisioner.web.websocket import notify_port_change, notify_provisioning_completed
+
+    pm = provisioner.port_manager
+    pm.mark_port_provisioning(port_number, True)
+    pm.reset_checklist(port_number)
+    interface = pm.get_interface_for_port(port_number)
+    files = _select_npk_for_version(provisioner.firmware_manager.firmware_path / "mikrotik", version)
+    try:
+        if not files:
+            raise RuntimeError(f"RouterOS {version} packages are missing")
+        handler = MikrotikHandler(ip="192.168.88.1", credentials={}, interface=interface)
+        ok = await handler.netinstall(firmware_paths=files, interface=interface, clean=True)
+        pm.mark_port_provisioning(port_number, False, success=ok, error=None if ok else "Clean Netinstall failed")
+        await notify_port_change(port_number, pm._get_single_port_status(port_number))
+        await notify_provisioning_completed(port_number, 0, ok, {"message": f"Clean Netinstall {('complete' if ok else 'failed')}"})
+    except Exception as exc:
+        pm.mark_port_provisioning(port_number, False, success=False, error=str(exc)[:200])
+        await notify_port_change(port_number, pm._get_single_port_status(port_number))
+        await notify_provisioning_completed(port_number, 0, False, {"message": str(exc)[:200]})
 
 
 async def _run_netinstall(provisioner, port_number: int):
