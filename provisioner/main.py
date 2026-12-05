@@ -340,7 +340,7 @@ class Provisioner:
             f"Device detected on port {port_num}: {device_type}"
             f"{' at ' + device_ip if device_ip else ' (passive/no-IP)'}"
         )
-        state = self.port_manager.port_states.get(port_num)
+        state = self.port_manager.port_states.get(port_num) if self.port_manager is not None else None
         if state and state.clean_netinstall_blocked:
             state.clean_netinstall_blocked = False
             logger.info("Post-Netinstall detection on port %s is isolated from gateway provisioning", port_num)
