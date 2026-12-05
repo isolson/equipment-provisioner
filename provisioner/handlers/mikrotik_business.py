@@ -46,6 +46,36 @@ def profile_text(mode):
     return CLEANUP + (PROFILE_ROOT / ("business-%s.rsc" % mode)).read_text()
 
 
+# RouterOS releases with a bench evidence record for these profiles.
+QUALIFIED_FIRMWARE = ("7.23.5",)
+
+
+def _version(value):
+    """Return the bare release: "7.23.8 (long-term)" becomes "7.23.8"."""
+    parts = str(value or "").split()
+    return parts[0] if parts else ""
+
+
+def firmware_refusal(firmware):
+    """Return why the profiles refuse *firmware*, or None if it is allowed.
+
+    Allowed: a bench-qualified release, or the latest stable release the
+    firmware checker knows. Allowing a release does not qualify it on hardware.
+    """
+    from ..firmware_sources.mikrotik import latest_known_version
+    version = _version(firmware)
+    latest = _version(latest_known_version("stable"))
+    if version and (version in QUALIFIED_FIRMWARE or version == latest):
+        return None
+    qualified = ", ".join(QUALIFIED_FIRMWARE)
+    if not latest:
+        return ("RouterOS %s is not allowed for business profiles. The latest stable "
+                "release is unknown because the firmware checker has not reached MikroTik, "
+                "so only bench-qualified %s is allowed." % (version or "unknown", qualified))
+    return ("RouterOS %s is not allowed for business profiles. Allowed: latest stable "
+            "%s or bench-qualified %s." % (version or "unknown", latest, qualified))
+
+
 async def ensure_source(handler):
     """Use an interface-only /32; never install a route to the host's LAN."""
     if not handler.interface:
@@ -66,6 +96,10 @@ async def connect(handler):
         if await handler.connect():
             return True
     return False
+
+
+# Interim WAN SSH from server VLAN 15 until the wghub01 aggregator exists.
+WAN_SSH_COMMENT = "SSH from server VLAN 15 via WAN"
 
 
 def check_expressions(mode):
@@ -100,6 +134,8 @@ def check_expressions(mode):
         count('unifi_inform','/ip firewall nat','chain=dstnat and action=dst-nat and comment="UniFi controller inform 8080->8089"',1)
         for field,value in [('dst-address','172.233.208.174'),('dst-port','8080'),('to-ports','8089'),('protocol','tcp')]:
             checks['unifi_'+field] = '[:tostr [/ip firewall nat get [find where comment="UniFi controller inform 8080->8089"] %s]] = "%s"' % (field,value)
+        count('wan_ssh','/ip firewall filter','comment="%s" and chain=input and action=accept and protocol="tcp" and dst-port="22" and in-interface-list="WAN" and src-address="100.126.15.0/24" and disabled!=yes' % WAN_SSH_COMMENT,1)
+        checks['wan_ssh_before_drop'] = '[:find [/ip firewall filter find where chain=input] [/ip firewall filter find where comment="%s"]] < [:find [/ip firewall filter find where chain=input] [/ip firewall filter find where comment="drop everything else (WAN + untrusted VLANs)"]]' % WAN_SSH_COMMENT
         count('masquerade','/ip firewall nat','chain=srcnat and action=masquerade and out-interface-list="WAN"',1)
         for name in ['Guest: internet only','OpenRoam: internet only','IoT !-> Internal','IoT !-> Guest','IoT !-> OpenRoam','drop unsolicited WAN']:
             count('isolation_'+name,'/ip firewall filter','comment="%s" and chain=forward and action=drop and disabled!=yes'%name,1)
@@ -107,9 +143,14 @@ def check_expressions(mode):
         count('management_route','/ip route','dst-address="0.0.0.0/0" and gateway="192.168.10.1" and disabled!=yes',1)
         count('trusted_uplink','/interface bridge port','interface="ether1" and trusted=yes',1)
     for service in ['ssh','www-ssl','winbox']:
-        count('service_'+service,'/ip service','name="%s" and disabled!=yes and address="192.168.10.0/24"'%service,1)
+        if router and service == 'ssh':
+            # 7.24 lists live sessions as dynamic rows and no longer matches a
+            # multi-entry address list with "="; the anchored regex is exact.
+            count('service_ssh','/ip service',r'name="ssh" and dynamic=no and disabled!=yes and address~"^192\\.168\\.10\\.0/24;100\\.126\\.15\\.0/24\$"',1)
+        else:
+            count('service_'+service,'/ip service','name="%s" and dynamic=no and disabled!=yes and address="192.168.10.0/24"'%service,1)
     for service in ['telnet','ftp','www','api','api-ssl']:
-        count('disabled_'+service,'/ip service','name="%s" and disabled=yes'%service,1)
+        count('disabled_'+service,'/ip service','name="%s" and dynamic=no and disabled=yes'%service,1)
     count('https_certificate','/certificate','name="webfig-local" and private-key=yes',1)
     count('input_drop','/ip firewall filter','chain=input and action=drop and disabled!=yes',2)
     count('ipv6_input_drop','/ipv6 firewall filter','chain=input and action=drop',1)
@@ -146,7 +187,10 @@ async def apply(handler, mode):
     await ensure_source(handler)
     info=await handler.get_info()
     serial=info.serial_number
-    if not serial or info.model!='hEX S' or info.hardware_version!='arm' or info.firmware_version!='7.23.5':
+    refusal=firmware_refusal(info.firmware_version)
+    if refusal:
+        raise ValueError(refusal)
+    if not serial or info.model!='hEX S' or info.hardware_version!='arm':
         raise ValueError('Unqualified business hardware or firmware')
     remote='business-profile.rsc'
     async with handler._ssh.start_sftp_client() as sftp:
