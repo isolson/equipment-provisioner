@@ -5,12 +5,12 @@ the device's final radio role.
 
 ## The invariant
 
-Every supported radio follows this order:
+Use this flow for a radio with a verified SM baseline:
 
 1. Detect and identify the model.
-2. Apply the verified standard SM baseline.
-3. Apply firmware and verify the device.
-4. Elevate the device to AP or PTP only when an operator requests it.
+2. Apply firmware and the standard SM baseline in the handler's order.
+3. Verify the device.
+4. Elevate the device to AP or PTP only when an operator requests a qualified transition.
 
 The SM baseline is the safe starting state. AP is an explicit deployment
 choice. AP setup requires its own approved profile, such as a tower direction.
