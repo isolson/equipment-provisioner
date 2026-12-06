@@ -54,7 +54,7 @@ The host runs Python 3.13; supported floor is 3.11. Do not use PEP 695 type or g
 
 ## Writing rule
 
-Write GitHub text and new code comments in plain words. Put the bottom line first and cut filler. Claude agents load `ai-copywriter`; other agents apply this rule directly.
+Write issue and PR titles and bodies, PR and issue comments, review-thread replies, commit messages, sign-off packets, bot status comments, and new or changed code comments and docstrings in plain words. Put the bottom line first and cut filler. Do not rewrite existing comments. An agent starting a worker puts this rule in the worker prompt. Claude agents load `ai-copywriter`; other agents apply this rule directly.
 
 ## Scoped directory instructions
 
@@ -63,7 +63,10 @@ Read the nearest directory `AGENTS.md` before changing files in that directory.
 | Directory | Instructions |
 | --- | --- |
 | `provisioner/` | [AGENTS.md](provisioner/AGENTS.md) |
+| `provisioner/firmware_sources/` | [AGENTS.md](provisioner/AGENTS.md) |
 | `configs/` | [AGENTS.md](configs/AGENTS.md) |
 | `provisioner/web/` | [AGENTS.md](provisioner/web/AGENTS.md) |
 | `image/` | [AGENTS.md](image/AGENTS.md) |
+| `systemd/` | [AGENTS.md](image/AGENTS.md) |
 | `tests/` | [AGENTS.md](tests/AGENTS.md) |
+| `bench-evidence/` | [AGENTS.md](tests/AGENTS.md) |

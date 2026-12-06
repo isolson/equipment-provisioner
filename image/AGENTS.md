@@ -4,4 +4,4 @@ Code deploys to `/opt/provisioner/`; data lives in `/var/lib/provisioner/repo/`;
 
 Do not add `xset s off` or `xset -dpms` to openbox autostart. The kiosk uses native X DPMS for idle off. Operator edits to `systemd/provisioner-web.service` must preserve `CAP_SETUID` and `CAP_SETGID` for `sudo -u kiosk` in `provisioner/display.py`, or wake-on-connect falls back to backlight-only.
 
-Read `docs/HOST_SETUP.md`, `docs/BRANCHING.md`, and `docs/KIOSK_ARCHITECTURE.md` before related changes. Agents must follow the root restrictions on deploys, host access, systemd units, and runtime config.
+Read `docs/HOST_SETUP.md`, `docs/BRANCHING.md`, and `docs/KIOSK_ARCHITECTURE.md` before related changes. The latter covers `image/auto-rotate.py` and `image/auto-rotate.service`. Agents must follow the root restrictions on deploys, host access, systemd units, and runtime config.
