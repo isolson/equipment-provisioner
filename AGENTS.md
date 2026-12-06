@@ -70,3 +70,5 @@ Read the nearest directory `AGENTS.md` before changing files in that directory.
 | `systemd/` | [AGENTS.md](image/AGENTS.md) |
 | `tests/` | [AGENTS.md](tests/AGENTS.md) |
 | `bench-evidence/` | [AGENTS.md](tests/AGENTS.md) |
+
+Reviewers and owners use the [safety and bench checks](https://github.com/isolson/agentic-processes/blob/master/docs/safety-and-bench-checks.md) for bench, safety-gate, deploy, and test work.
