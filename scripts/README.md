@@ -1,131 +1,30 @@
 # Scripts
 
+This page links to the detailed topics.
+
 Setup and installation scripts for the provisioner system. All scripts require root.
+
 
 ## setup.sh (recommended)
 
-Unified setup script that runs all steps in order: install, credentials, switch detection, switch config, and service startup.
-
-```bash
-# Run directly
-sudo bash scripts/setup.sh
-
-# Or one-liner from a fresh machine
-curl -sSL https://raw.githubusercontent.com/isolson/equipment-provisioner/main/scripts/bootstrap.sh | sudo bash
-```
-
-**Steps:**
-1. Installs system dependencies and provisioner (calls `install.sh`)
-2. Prompts for device credentials (Cambium, Tarana, Tachyon passwords)
-3. Adds temporary IP on `eth0` so the Pi can reach the switch at `192.168.88.1`
-4. Waits for a MikroTik switch to be plugged in (polls with spinner, 5 min timeout)
-5. Configures the switch (calls `setup_switch.sh` with auto-confirm)
-6. Creates management VLAN (`eth0.1990`) and verifies connectivity
-7. Starts `provisioner-web` service and prints a ready banner
-
-Each step is idempotent and skips completed work on re-runs. Ctrl+C during the switch wait skips that step. Setup log is written to `/var/log/provisioner-setup.log`.
+[Read this topic](README--setupsh-recommended.md).
 
 ## bootstrap.sh
 
 Curl one-liner target. Installs `git`, clones the repo to `/opt/provisioner`, and runs `setup.sh`.
 
+
 ## install.sh
 
-Main installation script. Installs the provisioner on an OrangePi or similar ARM Linux device.
-
-```bash
-# Full install
-sudo ./scripts/install.sh
-
-# Enable kiosk mode (Chromium fullscreen on boot)
-sudo ./scripts/install.sh kiosk
-
-# Disable kiosk mode
-sudo ./scripts/install.sh disable-kiosk
-
-# Uninstall
-sudo ./scripts/install.sh uninstall
-```
-
-**What it does:**
-1. Installs system dependencies such as Python, Git, VLAN, and iproute2.
-2. Creates directories: `/opt/provisioner`, `/etc/provisioner`, `/var/lib/provisioner`
-3. Creates Python virtualenv and installs pip dependencies
-4. Copies config files to `/etc/provisioner/`
-5. Installs systemd services (`provisioner`, `provisioner-web`)
-6. Generates SSH deploy key for GitHub config repo access
-7. (Optional) Configures kiosk mode: X11, Openbox, Chromium auto-login, screen blanking disabled
-
-**Supported distros:** Debian, Ubuntu, Raspberry Pi OS, Armbian (apt-based), RHEL/CentOS (yum-based), Arch (pacman).
+[Read this topic](README--installsh.md).
 
 ## setup_network.sh
 
-Creates VLAN subinterfaces on the OrangePi for isolated device provisioning.
-
-```bash
-# Full setup with persistence (/etc/network/interfaces or netplan)
-sudo ./scripts/setup_network.sh setup
-
-# Quick setup (no persistence, for testing)
-sudo ./scripts/setup_network.sh quick
-
-# Show current VLAN interface status
-sudo ./scripts/setup_network.sh status
-
-# Remove all VLAN interfaces
-sudo ./scripts/setup_network.sh cleanup
-```
-
-**Environment variables:**
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PROVISIONER_INTERFACE` | `eth0` | Physical interface connected to switch trunk |
-| `PROVISIONER_VLAN_START` | `1991` | First VLAN ID |
-| `PROVISIONER_NUM_VLANS` | `6` | Number of provisioning VLANs |
-| `PROVISIONER_LOCAL_IP` | `169.254.1.2` | IP assigned to each VLAN interface |
-| `PROVISIONER_MIKROTIK_LOCAL_IP` | `192.168.88.11` | /32 source IP added to each provisioning VLAN for MikroTik default subnet reachability |
-
-**Creates interfaces:**
-- `eth0.1991` through `eth0.1996` — provisioning ports (`169.254.1.2/24` and `192.168.88.11/32` each)
-- `eth0.1990` — management VLAN (192.168.88.10/24, for switch webhooks)
+[Read this topic](README--setupnetworksh.md).
 
 ## setup_switch.sh
 
-Detects and configures a MikroTik switch for the provisioner's VLAN setup.
-
-```bash
-# Auto-detect switch and configure
-sudo ./scripts/setup_switch.sh
-
-# Specify the switch IP. The script prompts for credentials.
-sudo ./scripts/setup_switch.sh --ip 192.168.88.1
-
-# Use a custom RouterOS script instead of the built-in one
-sudo ./scripts/setup_switch.sh --config /path/to/custom.rsc
-
-# Skip password change prompt
-sudo ./scripts/setup_switch.sh --skip-password-change
-
-# Non-interactive (auto-confirm). Supply the password through the environment.
-sudo PROVISIONER_SWITCH_PASSWORD='<switch-password>' ./scripts/setup_switch.sh --yes
-```
-
-**What it does:**
-1. Scans common IPs and ARP table for MikroTik devices (by MAC OUI)
-2. Connects via SSH (default: admin with empty password)
-3. Uploads and imports the RouterOS config script
-4. Configures VLANs 1990-1996, bridge, trunk port, and webhook scripts
-
-Do not pass a password as a command-line argument. The script accepts an
-interactive prompt or the `PROVISIONER_SWITCH_PASSWORD` environment variable.
-
-When the script sets a new switch password, it saves it as
-`PROVISIONER_SWITCH_PASSWORD` in `/etc/provisioner/provisioner.env`. It also
-saves the `--username` value as `PROVISIONER_SWITCH_USERNAME`. It does
-not change `MIKROTIK_PASSWORD`, which is for the MikroTik devices being
-provisioned. Restart `provisioner-web` to load the new value.
-
-The RouterOS template is at `configs/templates/mikrotik_switch_provisioner.rsc`.
+Use `setup_switch.sh --config <path>` to select a custom RouterOS script. See [the setup_switch.sh instructions](README--setupswitchsh.md) for the full command and safety rules.
 
 ## update_switch_script.sh
 
@@ -136,6 +35,7 @@ sudo ./scripts/update_switch_script.sh
 ```
 
 This is a smaller, targeted update — it does not reconfigure VLANs or bridge settings.
+
 
 ## tsw202_business_switch.py
 
@@ -206,6 +106,7 @@ operator has verified out of band.
 Every write compares the current value first, so a rerun changes only what
 differs. `--stop-after` ends the run after a named stage. The label password
 is not changed; production credentials are a separate step.
+
 
 ### Bench run — 2026-11-18
 
