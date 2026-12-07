@@ -90,7 +90,7 @@ def _password_for_prompt(prompt: str, sticker: str, new: str) -> tuple[str, str]
         return (new, "new-password") if "password" in lowered else None
     if any(word in lowered for word in ("current", "old", "existing", "sticker")):
         return (sticker, "sticker-password") if "password" in lowered else None
-    if "password" in lowered:
+    if re.search(r"\bpassword\s*[:?]?\s*$", lowered):
         return sticker, "sticker-password"
     return None
 

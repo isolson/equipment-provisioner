@@ -58,6 +58,13 @@ async def offered_methods():
     return ["password", "keyboard-interactive"]
 
 
+def test_kbdint_only_answers_password_requests():
+    assert capture_script._password_for_prompt("Password:", "old", "new") == (
+        "old", "sticker-password"
+    )
+    assert capture_script._password_for_prompt("Password policy changed?", "old", "new") is None
+
+
 def test_first_login_happy_path_writes_only_sanitized_capture(tmp_path, caplog):
     connect, calls = connector_for([
         ["Please enter new password:", "Confirm new password:", "[admin@Router] >",
