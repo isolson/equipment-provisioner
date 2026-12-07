@@ -64,9 +64,13 @@ provisioner writes must trace to a capture made this way.
 
 ## MikroTik RouterOS 7.20+ first login (SSH)
 
-Connect the laptop directly to a factory-state hEX S. Run
-`python3 scripts/capture_routeros_first_login.py --out ~/routeros-first-login`.
-Enter the sticker password and a new password when prompted. The script writes
+Connect the laptop directly to a factory-state hEX S. Do not connect it to
+another network. Record the router host key in a separate file:
+`ssh-keyscan -t ed25519,rsa 192.168.88.1 > ~/routeros-first-login.known_hosts`.
+Then run
+`python3 scripts/capture_routeros_first_login.py --out ~/routeros-first-login --known-hosts ~/routeros-first-login.known_hosts`.
+The script stops if either SSH connection shows a host key that is not in
+that file. Enter the sticker password and a new password when prompted. The script writes
 sanitized prompt, summary, and manifest files to that output folder. Copy the
 folder into the PR so the prompt sequence can be reviewed.
 

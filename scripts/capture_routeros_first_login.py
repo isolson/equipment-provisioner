@@ -26,6 +26,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--user", default=DEFAULT_USER)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--known-hosts", type=Path, required=True,
+        help="known_hosts file with the router host key; both SSH connections must match it",
+    )
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
@@ -88,6 +92,7 @@ async def capture(
     out_dir: Path,
     sticker_password: str,
     new_password: str,
+    known_hosts: Path,
     connect: Callable[..., Any] | None = None,
 ) -> tuple[bool, str]:
     prompts: list[str] = []
@@ -99,7 +104,7 @@ async def capture(
 
             connect = asyncssh.connect
         connection = await connect(host, username=username, password=sticker_password,
-                                   known_hosts=None, connect_timeout=10)
+                                   known_hosts=str(known_hosts), connect_timeout=10)
         try:
             proc = await connection.create_process(term_type="xterm", term_size=(120, 40))
             for expected, marker, secret in (
@@ -127,7 +132,7 @@ async def capture(
             await connection.wait_closed()
 
         connection = await connect(host, username=username, password=new_password,
-                                   known_hosts=None, connect_timeout=10)
+                                   known_hosts=str(known_hosts), connect_timeout=10)
         try:
             proc = await connection.create_process(term_type="xterm", term_size=(120, 40))
             _ = await _read_shell_prompt(proc.stdout)
@@ -141,8 +146,12 @@ async def capture(
         reason, passed = "timeout waiting for device", False
     except CaptureStopError as exc:
         reason, passed = str(exc), False
-    except Exception:
-        reason, passed = "SSH capture failed", False
+    except Exception as exc:
+        # Do not record library text. Name only a host key mismatch.
+        if type(exc).__name__ == "HostKeyNotVerifiable":
+            reason, passed = "router host key not in known_hosts file", False
+        else:
+            reason, passed = "SSH capture failed", False
 
     stamp = datetime.now(UTC).date().isoformat()
     transcript = "\n".join(prompts) + ("\n" if prompts else "")
@@ -179,15 +188,20 @@ async def capture(
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.dry_run:
-        print(f"DRY-RUN: connect to {args.user}@{args.host}, change password, reconnect, read model and firmware; write sanitized files to {args.out}")
+        print(f"DRY-RUN: connect to {args.user}@{args.host} with host keys from {args.known_hosts}, change password, reconnect, read model and firmware; write sanitized files to {args.out}")
         return 0
+    if not args.known_hosts.is_file():
+        print("STOP: known_hosts file not found")
+        return 1
     sticker = getpass.getpass("Factory sticker password: ")
     new_password = getpass.getpass("New password: ")
     confirm = getpass.getpass("Confirm new password: ")
     if new_password != confirm:
         print("STOP: new passwords do not match")
         return 1
-    passed, reason = asyncio.run(capture(args.host, args.user, args.out, sticker, new_password))
+    passed, reason = asyncio.run(
+        capture(args.host, args.user, args.out, sticker, new_password, args.known_hosts)
+    )
     print(f"{'PASS' if passed else 'STOP'}: {reason}")
     return 0 if passed else 1
 
