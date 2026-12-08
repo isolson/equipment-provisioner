@@ -5,15 +5,11 @@ name: Auto-review PRs from trusted authors
 # ONLY when the author is the repo owner, an org member, or an invited
 # collaborator. PRs from anyone else never enter the autonomous pipeline.
 #
-# Safe use of pull_request_target: this workflow NEVER checks out or runs PR
-# code. It reads the event payload, sets a label, and sends a fixed wake
-# message. The review itself runs on llm01, not here. See docs/security-model.md § 9 in the
+# Same-repo pull_request runs get a write token and wake secrets. Fork PRs get
+# neither and are excluded from auto-review anyway. See docs/security-model.md § 9 in the
 # isolson/personal-processes hub repository.
-
-# zizmor reports pull_request_target as a dangerous trigger. The comment
-# above gives the reason that this use is safe.
-on:  # zizmor: ignore[dangerous-triggers]
-  pull_request_target:
+on:
+  pull_request:
     types: [opened, reopened, ready_for_review]
 
 permissions:
@@ -30,8 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Pinned to a full commit SHA, not the floating @v7 tag: this is a
-      # pull_request_target job with write access, so the action is a
-      # supply-chain-sensitive dependency.
+      # job with write access, so the action is a supply-chain-sensitive dependency.
       - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         env:
           WAKE_URL: ${{ secrets.AGENT_WAKE_URL }}
