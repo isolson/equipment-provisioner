@@ -44,6 +44,38 @@ async def test_transient_config_rejection_stops_integrated_web_startup(
 
 
 @pytest.mark.asyncio
+async def test_malformed_credentials_cannot_bypass_transient_startup_guard(
+    tmp_path, monkeypatch, caplog
+):
+    from provisioner import config as config_module
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "provisioning:\n"
+        '  transient_credentials_only: "yes"\n'
+        "credentials: input-marker-only\n"
+    )
+    monkeypatch.setattr(
+        config_module,
+        "DEVICE_SETTINGS_OVERRIDES_PATH",
+        tmp_path / "missing-overrides.json",
+    )
+    monkeypatch.setattr(
+        config_module,
+        "set_config",
+        lambda _config: pytest.fail("invalid config must not become active"),
+    )
+    caplog.set_level(logging.ERROR, logger="provisioner.web_server")
+
+    with pytest.raises(RuntimeError, match="refusing integrated web startup") as raised:
+        await run_standalone(config_path=str(config_path))
+
+    assert "input-marker-only" not in str(raised.value)
+    assert "input-marker-only" not in caplog.text
+    assert "Transient credential validation failed" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_transient_provisioner_setup_failure_stops_web_fallback(
     tmp_path, monkeypatch, caplog
 ):
