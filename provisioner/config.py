@@ -320,6 +320,10 @@ class ProvisioningConfig(BaseModel):
     transient_credentials_only: bool = False
 
 
+class TransientCredentialsConfigError(ValueError):
+    """A transient-only profile contains a persistent device credential."""
+
+
 class TaranaDeviceConfig(BaseModel):
     """Tarana-specific provisioning settings."""
     operator_id: Optional[int] = None
@@ -649,17 +653,19 @@ def validate_transient_credentials(config: Config) -> None:
     for device_type, credentials in config.credentials.items():
         default = defaults.get(device_type)
         if default is None or credentials != default:
-            raise ValueError(
+            raise TransientCredentialsConfigError(
                 "transient_credentials_only rejects non-default credentials"
             )
 
     management = getattr(config.network, "management", None)
     if getattr(management, "switch_password", ""):
-        raise ValueError("transient_credentials_only rejects a switch password")
+        raise TransientCredentialsConfigError(
+            "transient_credentials_only rejects a switch password"
+        )
 
     credentials_path = Path(config.data.local_path) / "credentials.json"
     if credentials_path.exists():
-        raise ValueError(
+        raise TransientCredentialsConfigError(
             "transient_credentials_only rejects an existing credentials.json file"
         )
 

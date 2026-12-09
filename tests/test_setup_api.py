@@ -1155,6 +1155,23 @@ def test_setup_switch_configure_runs_switch_script(tmp_path, monkeypatch):
     assert captured["kwargs"]["env"]["PROVISIONER_SWITCH_PASSWORD"] == "test-switch-secret"
 
 
+def test_field_kit_switch_setup_rejects_before_subprocess(tmp_path, monkeypatch):
+    client, config, _data_path = make_client(tmp_path)
+    config.provisioning.transient_credentials_only = True
+
+    async def fail_if_started(*_args, **_kwargs):
+        raise AssertionError("switch setup subprocess must not start")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fail_if_started)
+    response = client.post(
+        "/api/setup/switch/configure",
+        json={"ip": "192.0.2.1", "username": "admin", "password": "test-switch-secret"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Switch setup is disabled in this profile"
+
+
 def test_setup_seed_templates_copies_repo_templates(tmp_path, monkeypatch):
     client, _config, data_path = make_client(tmp_path)
 
