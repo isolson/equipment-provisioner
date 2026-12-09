@@ -378,6 +378,9 @@ async def provision_device(
     port_manager = provisioner.port_manager
     if not port_manager:
         raise HTTPException(status_code=503, detail="Port manager not available")
+
+    if req.custom_password and _transient_credentials_only(request):
+        raise HTTPException(status_code=403, detail="Custom device credentials are disabled in this profile")
     
     # Check if port exists and has a device
     port_status = port_manager.get_port_status()
@@ -1103,15 +1106,19 @@ async def _run_netinstall(provisioner, port_number: int):
 
 
 @router.post("/credentials", response_model=Dict[str, str])
-async def set_credentials(creds: CredentialOverride):
+async def set_credentials(creds: CredentialOverride, request: Request):
     """Set temporary credential override for a port."""
+    if _transient_credentials_only(request):
+        raise HTTPException(status_code=403, detail="Credential overrides are disabled in this profile")
     _credential_overrides[creds.port_number] = creds
     return {"message": f"Credentials set for port {creds.port_number}"}
 
 
 @router.delete("/credentials/{port_number}")
-async def clear_credentials(port_number: int):
+async def clear_credentials(port_number: int, request: Request):
     """Clear credential override for a port."""
+    if _transient_credentials_only(request):
+        raise HTTPException(status_code=403, detail="Credential overrides are disabled in this profile")
     if port_number in _credential_overrides:
         del _credential_overrides[port_number]
     return {"message": f"Credentials cleared for port {port_number}"}
@@ -1509,6 +1516,13 @@ def _get_data_path(request: Request) -> Path:
     return Path("/var/lib/provisioner/repo")
 
 
+def _transient_credentials_only(request: Request) -> bool:
+    provisioner = getattr(request.app.state, "provisioner", None)
+    config = getattr(provisioner, "config", None)
+    provisioning = getattr(config, "provisioning", None)
+    return bool(getattr(provisioning, "transient_credentials_only", False))
+
+
 def _get_system_config_path() -> Path:
     """Get the system config.yaml path."""
     return Path("/etc/provisioner/config.yaml")
@@ -1642,6 +1656,8 @@ async def setup_bundle_import(
             config_path=_get_system_config_path(),
             env_path=_get_system_env_path(),
             apply_system_files=apply_system_files,
+            allow_credential_files=not _transient_credentials_only(request),
+            allow_system_files=not _transient_credentials_only(request),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -3233,6 +3249,8 @@ async def add_credential(
     credential: DefaultCredential,
 ):
     """Add a custom credential for a device type."""
+    if _transient_credentials_only(request):
+        raise HTTPException(status_code=403, detail="Stored device credentials are disabled in this profile")
     logger.info(f"POST /default-credentials/{device_type} - Adding credential for user: {credential.username}")
 
     if device_type not in provisionable_device_types():
@@ -3272,6 +3290,9 @@ async def delete_credential(
     """Delete a custom credential by index."""
     if device_type not in provisionable_device_types():
         raise HTTPException(status_code=400, detail=f"Invalid device type: {device_type}")
+
+    if _transient_credentials_only(request):
+        raise HTTPException(status_code=403, detail="Stored device credentials are disabled in this profile")
 
     credentials = _load_credentials(request)
 
@@ -3977,10 +3998,13 @@ async def get_host_credentials(request: Request):
 
 
 @router.put("/host-credentials/{device_type}")
-async def put_host_credentials(device_type: str, body: HostCredentialUpdate):
+async def put_host_credentials(device_type: str, body: HostCredentialUpdate, request: Request):
     """Set credential keys in the host config.yaml. A service restart applies them."""
     global _host_config_restart_required
     from ..host_config import set_credential_values
+
+    if _transient_credentials_only(request):
+        raise HTTPException(status_code=403, detail="Host device credentials are disabled in this profile")
 
     device_type = _validate_device_type(device_type)
     path = _get_system_config_path()

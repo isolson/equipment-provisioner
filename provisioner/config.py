@@ -317,6 +317,7 @@ class ProvisioningConfig(BaseModel):
     """
     default_role: Optional[str] = None
     auto_provision: bool = True
+    transient_credentials_only: bool = False
 
 
 class TaranaDeviceConfig(BaseModel):
@@ -636,7 +637,31 @@ def load_config(config_path: str = "config.yaml", env_file: str = ".env") -> Con
     # Overlay runtime device-settings overrides (UI-editable, persisted).
     apply_device_settings_overrides(config)
 
+    if config.provisioning.transient_credentials_only:
+        validate_transient_credentials(config)
+
     return config
+
+
+def validate_transient_credentials(config: Config) -> None:
+    """Reject persistent device credentials in the transient-only profile."""
+    defaults = _default_credentials()
+    for device_type, credentials in config.credentials.items():
+        default = defaults.get(device_type)
+        if default is None or credentials != default:
+            raise ValueError(
+                "transient_credentials_only rejects non-default credentials"
+            )
+
+    management = getattr(config.network, "management", None)
+    if getattr(management, "switch_password", ""):
+        raise ValueError("transient_credentials_only rejects a switch password")
+
+    credentials_path = Path(config.data.local_path) / "credentials.json"
+    if credentials_path.exists():
+        raise ValueError(
+            "transient_credentials_only rejects an existing credentials.json file"
+        )
 
 
 # Global config instance (set by main.py)
