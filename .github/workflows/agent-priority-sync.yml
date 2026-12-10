@@ -17,7 +17,7 @@ name: Sync board Priority to labels
 
 on:
   schedule:
-    - cron: '*/15 * * * *'   # every 15 min; pickup cooldown is 20 min, so no lag that matters
+    - cron: '17 */6 * * *'   # GitHub ran */15 only every 7 to 11 h; the issue label stays the reliable path
   workflow_dispatch:           # manual reconcile
 
 permissions:
@@ -123,3 +123,13 @@ jobs:
               }
             }
             core.info(`Priority sync done — ${items.length} board items scanned, ${changed} issues reconciled.`);
+      - name: Report successful sync to Kuma
+        if: success() && steps.gate.outputs.skip != 'true'
+        env:
+          KUMA_PUSH_URL: ${{ secrets.KUMA_PUSH_URL_PRIORITY_SYNC }}
+        run: |
+          if [ -z "$KUMA_PUSH_URL" ]; then
+            echo "::warning::KUMA_PUSH_URL_PRIORITY_SYNC is not set; Kuma will alert on the missed push."
+            exit 0
+          fi
+          curl -fsS --retry 3 --max-time 20 "$KUMA_PUSH_URL?status=up&msg=priority+sync+ok&ping="
