@@ -13,6 +13,7 @@ simple_mode:
 
 provisioning:
   auto_provision: false
+  transient_credentials_only: true
 
 features:
   netinstall_enabled: false

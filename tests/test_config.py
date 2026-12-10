@@ -416,6 +416,53 @@ class TestCredentialsBackfill:
         assert config.credentials["ubiquiti"].password == "ubnt"
         assert config.credentials["tarana"].username == "admin"
 
+    def test_transient_profile_accepts_factory_defaults(self, tmp_path):
+        config = self._load(
+            tmp_path,
+            "data:\n"
+            f"  local_path: {tmp_path / 'repo'}\n"
+            "provisioning:\n"
+            "  transient_credentials_only: true\n",
+        )
+        assert config.provisioning.transient_credentials_only is True
+
+    def test_transient_profile_rejects_resolved_custom_credentials(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("FIELD_DEVICE_PASSWORD", "custom-value")
+        with pytest.raises(ValueError, match="non-default credentials"):
+            self._load(
+                tmp_path,
+                "data:\n"
+                f"  local_path: {tmp_path / 'repo'}\n"
+                "provisioning:\n"
+                "  transient_credentials_only: true\n"
+                "credentials:\n"
+                "  mikrotik:\n"
+                "    password: ${FIELD_DEVICE_PASSWORD}\n",
+            )
+
+    def test_transient_profile_rejects_switch_password_and_credentials_file(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROVISIONER_SWITCH_PASSWORD", "switch-value")
+        with pytest.raises(ValueError, match="switch password"):
+            self._load(
+                tmp_path,
+                "data:\n"
+                f"  local_path: {tmp_path / 'repo'}\n"
+                "provisioning:\n"
+                "  transient_credentials_only: true\n",
+            )
+        monkeypatch.delenv("PROVISIONER_SWITCH_PASSWORD")
+        data_path = tmp_path / "repo"
+        data_path.mkdir()
+        (data_path / "credentials.json").write_text("{}")
+        with pytest.raises(ValueError, match="credentials.json"):
+            self._load(
+                tmp_path,
+                "data:\n"
+                f"  local_path: {data_path}\n"
+                "provisioning:\n"
+                "  transient_credentials_only: true\n",
+            )
+
     def test_partial_fields_keep_vendor_defaults(self, tmp_path):
         """tachyon: {password: x} must keep the root username default."""
         config = self._load(
