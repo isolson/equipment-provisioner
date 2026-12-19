@@ -27,6 +27,14 @@ FIRMWARE = {
     "md5": "b2a4da07cb055ed198434d3e60c62fef",
 }
 READBACK_CHECK_COUNT = 22
+CAP_SYS_ADMIN = 21
+
+
+def _can_create_namespace() -> bool:
+    for line in Path("/proc/self/status").read_text().splitlines():
+        if line.startswith("CapEff:"):
+            return bool(int(line.split()[1], 16) & (1 << CAP_SYS_ADMIN))
+    return False
 
 
 class TeltonikaHandler(BaseHandler):
@@ -115,6 +123,9 @@ class TeltonikaHandler(BaseHandler):
             result.error_message = str(exc)
             return result
 
+        if "no unique approved TLS pin" in output:
+            result.error_message = "TSW202 requires a unique TLS pin approved on the bench"
+            return result
         if self._login_rejected(output):
             result.error_message = "TSW202 label credentials were rejected"
             result.needs_credentials = True
@@ -149,6 +160,9 @@ class TeltonikaHandler(BaseHandler):
         if "\n" in username or "\n" in password:
             raise RuntimeError("TSW202 credentials cannot contain newlines")
 
+        if not _can_create_namespace():
+            raise RuntimeError("TSW202 requires CAP_SYS_ADMIN to create a network namespace")
+
         CREDENTIAL_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory_stat = CREDENTIAL_DIR.stat()
         if (
@@ -177,6 +191,8 @@ class TeltonikaHandler(BaseHandler):
                 site,
                 "--iface",
                 self.interface,
+                "--backup-dir",
+                "/var/lib/provisioner/bench-evidence/tsw202-backups",
                 "--firmware-dir",
                 firmware_dir,
             ]

@@ -29,6 +29,7 @@ Example (unit 2, site placeholder):
 """
 
 import argparse
+from contextlib import contextmanager
 import http.client
 import hashlib
 import json
@@ -48,8 +49,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PROFILE = os.path.join(HERE, "tsw202_business_switch_profile.json")
-NETNS = "tsw202bs"
-MACVLAN = "tsw202mv"
 DEFAULT_PIN_FILE = "/var/lib/provisioner/tsw202-pins.json"
 STAGES = ("backup", "firmware", "hardening", "vlans", "move", "readback")
 
@@ -200,20 +199,23 @@ def _run(cmd: List[str], check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
-def netns_up(iface: str, addresses: List[str]) -> None:
-    netns_down()
-    _run(["ip", "netns", "add", NETNS])
-    _run(["ip", "link", "add", MACVLAN, "link", iface, "type", "macvlan", "mode", "bridge"])
-    _run(["ip", "link", "set", MACVLAN, "netns", NETNS])
-    for addr in addresses:
-        _run(["ip", "netns", "exec", NETNS, "ip", "addr", "add", addr, "dev", MACVLAN])
-    _run(["ip", "netns", "exec", NETNS, "ip", "link", "set", MACVLAN, "up"])
-    _run(["ip", "netns", "exec", NETNS, "ip", "link", "set", "lo", "up"])
-    time.sleep(2)
-
-
-def netns_down() -> None:
-    _run(["ip", "netns", "del", NETNS], check=False)
+@contextmanager
+def switch_namespace(iface: str, addresses: List[str]):
+    namespace = "tsw202-" + uuid.uuid4().hex
+    link = "tsw" + secrets.token_hex(6)
+    _run(["ip", "netns", "add", namespace])
+    try:
+        _run(["ip", "link", "add", "link", iface, "name", link, "netns", namespace,
+              "type", "macvlan", "mode", "bridge"])
+        ip = ["ip", "-n", namespace]
+        for addr in addresses:
+            _run(ip + ["addr", "add", addr, "dev", link])
+        _run(ip + ["link", "set", link, "up"])
+        _run(ip + ["link", "set", "lo", "up"])
+        time.sleep(2)
+        yield namespace
+    finally:
+        _run(["ip", "netns", "del", namespace], check=False)
 
 
 # --------------------------------------------------------------------------
@@ -404,8 +406,15 @@ class Runner(object):
                 else:
                     fingerprint = peer_fingerprint(host)
                     expected = normalize_fingerprint(self.args.cert_sha256) if self.args.cert_sha256 else None
-                    if expected and expected != fingerprint:
-                        raise CertificatePinError("TLS certificate does not match --cert-sha256")
+                    if expected:
+                        if expected != fingerprint:
+                            raise CertificatePinError("TLS certificate does not match --cert-sha256")
+                    else:
+                        pins = _read_pins(self.args.pin_file)
+                        matches = [serial for serial, pin in pins.items() if pin == fingerprint]
+                        if len(matches) != 1 or not matches[0]:
+                            raise CertificatePinError("no unique approved TLS pin; refusing credentials")
+                        self.args.serial = matches[0]
             except CertificatePinError:
                 raise
             except (OSError, socket.timeout):
@@ -422,10 +431,11 @@ class Runner(object):
                 if self.args.serial and serial != self.args.serial:
                     raise StepError("authenticated device serial does not match the requested TLS pin serial")
                 if not self.args.serial:
+                    # Only an explicit --cert-sha256 can reach login without a serial.
                     pins = _read_pins(self.args.pin_file)
-                    pin_peer(host, serial, self.args.pin_file,
-                             trust_new_cert=serial not in pins,
-                             expected_fingerprint=fingerprint if serial not in pins else None)
+                    if serial in pins and pins[serial] != fingerprint:
+                        raise CertificatePinError("TLS certificate conflicts with the stored serial pin")
+                    pin_peer(host, serial, self.args.pin_file, expected_fingerprint=fingerprint)
                     self.args.serial = serial
                 self._allow_pin_update = False
                 if not quiet:
@@ -1036,12 +1046,9 @@ def main(argv: List[str]) -> int:
         log("run as root (the tool creates a temporary network namespace)")
         return 2
     addresses = [profile["factory_netns_address"], profile["management"]["netns_address"]]
-    netns_up(args.iface, addresses)
-    try:
-        cmd = ["ip", "netns", "exec", NETNS, sys.executable, os.path.abspath(__file__), "--inner"] + argv
+    with switch_namespace(args.iface, addresses) as namespace:
+        cmd = ["ip", "netns", "exec", namespace, sys.executable, os.path.abspath(__file__), "--inner"] + argv
         return subprocess.call(cmd)
-    finally:
-        netns_down()
 
 
 if __name__ == "__main__":
