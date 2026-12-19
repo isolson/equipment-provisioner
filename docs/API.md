@@ -210,7 +210,7 @@ server resolves it from the vendor registry when the run fails.
 
 The fields stay set while the device reboots after the reset. The next
 provisioning run clears them. The model table is in
-[Troubleshooting](TROUBLESHOOTING.md#login-failed-reset-may-resolve).
+[Troubleshooting](TROUBLESHOOTING--login-failed-reset-may-resolve.md).
 
 ### GET /ports/{port_number}/events
 

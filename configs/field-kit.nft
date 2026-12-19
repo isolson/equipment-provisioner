@@ -1,0 +1,29 @@
+#!/usr/sbin/nft -f
+# Replace interface names before loading. No routed or bridged device traffic.
+destroy table inet field_kit
+table inet field_kit {
+    chain input {
+        type filter hook input priority filter; policy accept;
+        # Drop UI traffic first so no established LTE flow reaches port 8080.
+        iifname "device0" tcp dport 8080 drop
+        iifname != "wg-management" tcp dport 8080 drop
+        iifname "lte0" ct state established,related accept
+        iifname "lte0" drop
+    }
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        iifname "device0" drop
+        oifname "device0" drop
+        iifname "wg-management" oifname "lte0" drop
+        iifname "lte0" oifname "wg-management" drop
+    }
+}
+
+destroy table bridge field_kit_bridge
+table bridge field_kit_bridge {
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+        iifname "device0" drop
+        oifname "device0" drop
+    }
+}

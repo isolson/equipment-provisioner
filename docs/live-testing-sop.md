@@ -5,6 +5,7 @@ Use one device on one isolated port. Keep the test reversible.
 
 Related procedures:
 
+- [Bench access for agents](bench-agent-access.md)
 - [Branching and Deployment Contract](BRANCHING.md)
 - [Hardware Provisioning SOP](hardware-provisioning-sop.md)
 - [Vendor Hardware Notes](VENDOR_HARDWARE_NOTES.md)
@@ -36,7 +37,6 @@ Run these commands from the repository root:
 ```bash
 git status --short
 git rev-parse --short HEAD
-python3 scripts/check_py39.py
 python3 scripts/check_templates.py configs/templates
 python3 scripts/check_docs.py
 git diff --check

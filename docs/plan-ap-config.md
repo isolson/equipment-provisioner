@@ -5,6 +5,8 @@
 > The kiosk and API keep these options disabled until Phase 4 hardware testing
 > verifies the vendor-specific template fields and resulting device behavior.
 
+This is an implementation plan. AP/PTP mode templates render allowlisted values in `provisioner/mode_config.py`. Standard provisioning templates do not render variables; the resolver uses deep merge and applies them as-is. See [Provisioning North Star](PROVISIONING_NORTH_STAR.md).
+
 ## Overview
 
 After standard provisioning completes, allow the operator to change a device to AP mode with custom naming. Standard provisioning applies the SM (subscriber module) configuration by default.

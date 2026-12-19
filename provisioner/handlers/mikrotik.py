@@ -829,6 +829,7 @@ class MikrotikHandler(BaseHandler):
         configure_script_path: Optional[str] = None,
         mode_script_body: Optional[str] = None,
         bootstrap_password: Optional[str] = None,
+        clean: bool = False,
         on_progress=None,
     ) -> bool:
         """Flash a MikroTik device in BOOTP/Netinstall mode.
@@ -891,7 +892,9 @@ class MikrotikHandler(BaseHandler):
         # -r (default): apply factory DefConf — conflicts semantically with
         #     -s which replaces default-config. Suspected of leaving radios
         #     unbound on hAP ax S when DefConf's wifi-gen step fails.
-        if os.environ.get("MIKROTIK_NETINSTALL_USE_E", "").lower() in ("1", "true", "yes"):
+        if clean:
+            cmd.append("-r")
+        elif os.environ.get("MIKROTIK_NETINSTALL_USE_E", "").lower() in ("1", "true", "yes"):
             logger.warning(
                 "MIKROTIK_NETINSTALL_USE_E set — using -e (empty config) instead of -r"
             )
@@ -908,20 +911,21 @@ class MikrotikHandler(BaseHandler):
         # error rather than silently leaving the device in `home` mode
         # (which would break the canonical base-flash downstream).
         modescript_path: Optional[str] = None
-        fd = tempfile.NamedTemporaryFile(
-            mode="w", suffix=".rsc", prefix="netinstall-modescript-", delete=False
-        )
-        fd.write(mode_script_body if mode_script_body is not None else self.MODE_SCRIPT_BODY)
-        fd.close()
-        modescript_path = fd.name
-        cmd.extend(["-sm", modescript_path])
+        if not clean:
+            fd = tempfile.NamedTemporaryFile(
+                mode="w", suffix=".rsc", prefix="netinstall-modescript-", delete=False
+            )
+            fd.write(mode_script_body if mode_script_body is not None else self.MODE_SCRIPT_BODY)
+            fd.close()
+            modescript_path = fd.name
+            cmd.extend(["-sm", modescript_path])
 
         userscript_path: Optional[str] = None
         generated_userscript_path: Optional[str] = None
-        if configure_script_path:
+        if configure_script_path and not clean:
             userscript_path = configure_script_path
             cmd.extend(["-s", userscript_path])
-        elif configure_script_body is not None:
+        elif configure_script_body is not None and not clean:
             fd = tempfile.NamedTemporaryFile(
                 mode="w", suffix=".rsc", prefix="netinstall-userscript-", delete=False
             )
@@ -930,7 +934,7 @@ class MikrotikHandler(BaseHandler):
             userscript_path = fd.name
             generated_userscript_path = userscript_path
             cmd.extend(["-s", userscript_path])
-        elif bootstrap_password:
+        elif bootstrap_password and not clean:
             logger.warning(
                 "Falling back to legacy inline Netinstall Configure script; "
                 "this is not the served-script contract path"

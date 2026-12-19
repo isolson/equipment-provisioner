@@ -756,6 +756,8 @@ def import_setup_bundle(
     config_path: Optional[Path] = None,
     env_path: Optional[Path] = None,
     apply_system_files: bool = False,
+    allow_credential_files: bool = True,
+    allow_system_files: bool = True,
 ) -> Dict[str, Any]:
     """Import a setup bundle archive into the provisioner filesystem layout."""
 
@@ -820,6 +822,9 @@ def import_setup_bundle(
                 summary["firmware"] += 1
                 imported_files.append(str(relative))
             elif str(relative) == "credentials.json":
+                if not allow_credential_files:
+                    skipped_files.append(str(relative))
+                    continue
                 destination = data_path / "credentials.json"
                 _copy_file(extracted, destination)
                 summary["credentials"] += 1
@@ -830,7 +835,7 @@ def import_setup_bundle(
                 summary["manifest"] += 1
                 imported_files.append(str(relative))
             elif root_name == "settings":
-                if not apply_system_files:
+                if not apply_system_files or not allow_system_files:
                     skipped_files.append(str(relative))
                     continue
                 target_name = relative.name
@@ -845,14 +850,14 @@ def import_setup_bundle(
                 else:
                     skipped_files.append(str(relative))
             elif str(relative) == "config.yaml":
-                if apply_system_files and config_path:
+                if apply_system_files and allow_system_files and config_path:
                     _copy_file(extracted, config_path)
                     summary["system_files"] += 1
                     imported_files.append(str(relative))
                 else:
                     skipped_files.append(str(relative))
             elif str(relative) == "provisioner.env":
-                if apply_system_files and env_path:
+                if apply_system_files and allow_system_files and env_path:
                     _copy_file(extracted, env_path)
                     summary["system_files"] += 1
                     imported_files.append(str(relative))

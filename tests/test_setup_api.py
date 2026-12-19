@@ -1006,6 +1006,45 @@ def test_setup_bundle_import_copies_repo_and_optional_system_files(tmp_path, mon
     assert env_path.read_text() == "CAMBIUM_PASSWORD=fleet\n"
 
 
+def test_field_kit_bundle_import_skips_credential_and_system_files(tmp_path, monkeypatch):
+    client, config, data_path = make_client(tmp_path)
+    config.provisioning.transient_credentials_only = True
+    system_dir = tmp_path / "etc" / "provisioner"
+    system_dir.mkdir(parents=True)
+    config_path = system_dir / "config.yaml"
+    env_path = system_dir / "provisioner.env"
+    config_path.write_text("provisioning: {}\n")
+    env_path.write_text("SAFE_SETTING=1\n")
+    monkeypatch.setattr("provisioner.web.api._get_system_config_path", lambda: config_path)
+    monkeypatch.setattr("provisioner.web.api._get_system_env_path", lambda: env_path)
+
+    bundle_path = tmp_path / "field-kit.zip"
+    with zipfile.ZipFile(bundle_path, "w") as archive:
+        archive.writestr("bundle/credentials.json", "{}")
+        archive.writestr("bundle/settings/config.yaml", "credentials:\n  mikrotik:\n    password: injected\n")
+        archive.writestr("bundle/settings/provisioner.env", "PROVISIONER_SWITCH_PASSWORD=injected\n")
+        archive.writestr("bundle/configs/templates/mikrotik/default.json", "{}")
+
+    with bundle_path.open("rb") as handle:
+        response = client.post(
+            "/api/setup/bundle/import",
+            files={"file": ("field-kit.zip", handle, "application/zip")},
+            data={"apply_system_files": "true"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["summary"]["credentials"] == 0
+    assert sorted(response.json()["skipped_files"]) == [
+        "credentials.json",
+        "settings/config.yaml",
+        "settings/provisioner.env",
+    ]
+    assert not (data_path / "credentials.json").exists()
+    assert config_path.read_text() == "provisioning: {}\n"
+    assert env_path.read_text() == "SAFE_SETTING=1\n"
+    assert (data_path / "configs/templates/mikrotik/default.json").is_file()
+
+
 def test_setup_bundle_export_includes_repo_and_optional_system_files(tmp_path, monkeypatch):
     client, _config, data_path = make_client(tmp_path)
 
@@ -1114,6 +1153,23 @@ def test_setup_switch_configure_runs_switch_script(tmp_path, monkeypatch):
     assert "--skip-password-change" in captured["cmd"]
     assert "--password" not in captured["cmd"]
     assert captured["kwargs"]["env"]["PROVISIONER_SWITCH_PASSWORD"] == "test-switch-secret"
+
+
+def test_field_kit_switch_setup_rejects_before_subprocess(tmp_path, monkeypatch):
+    client, config, _data_path = make_client(tmp_path)
+    config.provisioning.transient_credentials_only = True
+
+    async def fail_if_started(*_args, **_kwargs):
+        raise AssertionError("switch setup subprocess must not start")
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", fail_if_started)
+    response = client.post(
+        "/api/setup/switch/configure",
+        json={"ip": "192.0.2.1", "username": "admin", "password": "test-switch-secret"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Switch setup is disabled in this profile"
 
 
 def test_setup_seed_templates_copies_repo_templates(tmp_path, monkeypatch):

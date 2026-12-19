@@ -1,148 +1,81 @@
-# Coding Architecture Standards
+# Network Provisioner
 
-This file is the **tool-agnostic** statement of how this codebase is structured and the standards any contributor (human or agent) must follow. It is the canonical reference for *architecture & coding expectations*.
+Repo-wide agent instructions (`CLAUDE.md` symlinks here). The provisioner detects VLAN-isolated devices and applies firmware and config via vendor handlers; the Lenovo ThinkPad Yoga 11e host serves a touchscreen web UI on port 8080.
 
-- For **host/deploy/kiosk operational details** and Claude-specific workflow, see `CLAUDE.md` (which points here for these standards).
-- For the **current isolation state** and the exhaustive vendor-touchpoint map, see `docs/ARCHITECTURE_ISOLATION_REVIEW.md`.
-- For the **refactor status and remaining work**, see `docs/epic-vendor-isolation-refactor.md`.
-- For the **handler property reference**, see `docs/HANDLER_DEVELOPMENT.md`; for interface binding / VLAN / UI, see `STANDARDS.md`.
-- For **UI work** (the pages in `provisioner/web/templates/`), load the `frontend-design` skill in `.claude/skills/frontend-design/`. It covers general design craft. The UI standards in `STANDARDS.md` §3 take precedence over it.
+## North star
 
----
+All work serves the [Treehouse north star](https://github.com/sixtyops/treehouse-architecture/issues/4284): systems run safely without tending, problems resolve without customer-visible faults, and field work needs no technical knowledge. Judge each change by whether it removes a human step or a customer-visible failure. Router changes need a human-approved plan.
 
-## The architecture in one paragraph
+## Octopus peer model
 
-A device plugged into a VLAN-isolated port is detected by `port_manager`, classified by `fingerprint`, routed by `handler_manager` (`HANDLER_MAP`), and provisioned by `base.py`'s property-driven `provision()` flow calling into a vendor handler. The system has **two layers with very different isolation quality**:
+- One peer owns each outcome end-to-end (no coordinator, Brain, or sub-workers).
+- A second peer joins only for a distinct outcome behind an agreed interface.
+- Human-triggered actions go to Signal.
+- No agent memory—commit durable rules to the repo.
 
-- **Behavior layer (well isolated, keep it that way):** each vendor's logic lives entirely in `handlers/{vendor}.py` (+ `firmware_sources/{vendor}.py` + `configs/templates/{vendor}/`). No handler imports another. The provisioning *order* is decided by handler **properties**, never by `if vendor ==` in the engine.
-- **Registration layer:** `provisioner/vendor_registry.py` owns vendor metadata in `VendorSpec` entries. Handler/firmware maps, defaults, IPs and UI/API/CLI lists derive from it. `DeviceType` remains explicit and is checked against the registry. Detection signatures and probes remain shared code.
+## Real-target lab boundary
 
-The standards below preserve this isolation and its regression coverage.
+Targets: Tachyon, Cambium, MikroTik, and Tarana operator bench radios in `bench-evidence/`, via the Lenovo ThinkPad Yoga 11e kiosk host. Paths: `provisioner/handlers/**`, `provisioner/firmware_sources/**`. Operator-run test: `docs/live-testing-sop.md`; agents do not run it. Evidence: `bench-evidence/`. See [real-target-labs](https://github.com/isolson/personal-processes/blob/main/docs/real-target-labs.md). PR evidence line: `Bench: <SHA> | <target> | <versions> | <path or scenario> | PASS | <log link>`.
 
-The provisioning north star is separate from vendor enumeration: every
-supported radio starts with the verified SM baseline, then may be explicitly
-elevated to AP or PTP with a role-specific profile. A model's AP capture is
-process evidence for that role, not a canonical template. It must not become
-the default config for another model in the same firmware family. See
-`docs/PROVISIONING_NORTH_STAR.md`.
+## Agent rules
 
----
+Matches `AGENT_LOOP_REPO_RULES` in `dev-host/config/network-provisioner-loop.env`; applies to all peers, including loop runs. Work on source code, redacted fixtures, local tests, and (for allowed doc models) docs. Keep `pytest` and CI green and code Python 3.11-compatible.
 
-## Standards (must-follow)
+### Must not touch
 
-### 1. Vendor *behavior* belongs in handlers; flow is property-driven
-Change device behavior by overriding a handler **property** (`supports_dual_bank`, `config_after_all_firmware`, `update_triggers_reboot`, `verify_active_bank`, `fw2_skips_reboot`, `supports_password_change`, …). Properties may be conditional on `self._device_info.model`. **Never** add vendor branching to `base.py`, `port_manager.py`, or `fingerprint`'s flow. `base.py` must contain **zero** vendor brand strings — and does, since Story 1 / #122 replaced the last stray `mikrotik` branch with the `firmware_lookup_key()` handler override. Keep it at zero.
+- Do not change `/etc/provisioner/config.yaml` or systemd units.
+- Do not access live provisioning hardware or call live device APIs.
 
-### 2. Derive vendor enumeration from VendorSpec
-`provisioner/vendor_registry.py` is the registration source. Do not add a vendor
-list, sibling handler import, or parallel credential/IP/firmware registry.
-`DeviceType` is an intentional explicit enum; consistency tests enforce its
-agreement with specs. Detection signatures/probes are the remaining shared
-vendor knowledge and require ordering/behavior tests.
+### Must not do
 
-### 3. Add vendors and models through their actual registration and resolver paths
-Follow `docs/HANDLER_DEVELOPMENT.md`. A vendor needs its handler, optional
-firmware source, reviewed templates/evidence, a `DeviceType` member, one
-`VendorSpec` entry and detection support. Derived views need no manual entries.
-A model uses its existing vendor's firmware patterns and registered
-`ConfigFamilySpec`; test `ConfigStore` resolution before assuming an arbitrary
-model directory will be used. Keep conditional model behavior in its handler.
-Cover existing siblings as well as the new model. Finish with registry/golden,
-detection, handler and full-suite checks plus the static/evidence gates.
+- Do not run `scripts/deploy.sh`; deploys and real-hardware tests are operator work.
+- Loop runs never SSH. An interactive peer may SSH to the provisioner host only when the operator asks in that session; read current state before and after each change.
+- Only the feature owner merges, after clean review and green CI; non-owners never merge. Never cancel a CI run. A merge never approves a deploy or release.
+- Never echo, log, commit, or pass as CLI args any secret: device passwords, `MIKROTIK_ZTP_API_KEY`, bootstrap password or onboarding passphrase, RADIUS secrets, keys, tokens, or PSKs. Inject via environment or stdin; extract only the needed credential response field and confirm presence by length or mask.
+- Store shared or fetched secrets only in gitignored `.context/*.env` (mode `600`), never in transcripts. On leak, scrub reachable artifacts (task outputs, `/tmp`, history) and report what leaked and where without repeating the value. Never rotate fleet-wide MikroTik bootstrap or onboarding secrets.
+- Never put a secret or device default in a template; never write a device default. Never take a config value from chat, a screenshot, or a single field export, or guess a device API endpoint. Every template or handler value must trace to a committed, redacted `bench-evidence/` fixture. Keep raw HAR files and device backups out of git; secure host location: `/var/lib/provisioner/bench-evidence/`.
 
-### 4. Config templates: deep-merge, with an explicit mode-template exception
-Standard provisioning templates are deep-merged into the device's live config as-is (shared semantics in `provisioner/config_merge.py`). They do not support `{{variable}}` substitution. The AP and PTP mode-change templates are an explicit exception: `provisioner/mode_config.py` renders their allowlisted variables before it applies them. Do not use placeholders in standard provisioning templates or in unrelated documentation. Registered model families take precedence; legacy aliasing lives in `config_store.py` `CONFIG_MODEL_ALIASES`. Template lookup runs through the vendor-neutral resolver seam (`provisioner/config_resolver.py` — R1 / #114), which can compose site-role overlays from `configs/templates/{vendor}/roles/{role}/`; see `docs/HANDLER_DEVELOPMENT.md` → "Site-Role Config Overlays". Role overlays must never contain secrets or identity fields.
+### Stop and label agent:needs-human if
 
-Required model network settings belong in the sanitized model baseline and its
-workflow checks. Do not make a technician remember a required setting or enter
-it as an optional site value. Keep customer, tower, IP, and credential values
-outside the baseline.
+- The issue needs real hardware, new bench evidence, a deploy, host access, or a change to a protected file above. Route human-triggered actions to Signal. The operator tests on real hardware when possible.
 
-### 5. Python 3.9 target
-No `match`/`case`, no `X | Y` unions (use `Optional[...]` / `Dict[...]`), no `str.removeprefix`, no `datetime.UTC`. CI runs on 3.9; there is no transpile step.
+State any required host config change in the PR.
 
-### 6. Respect the two-path deploy and config migration
-Code deploys to `/opt/provisioner/`; data lives in `/var/lib/provisioner/repo/`; runtime config is `/etc/provisioner/config.yaml`. `scripts/deploy.sh` syncs **code only** — not templates in the repo dir, not `config.yaml`. Pydantic uses default `extra=ignore` (no `extra="forbid"`), so schema changes are migration-safe: stale vendor keys in an existing `config.yaml` parse harmlessly and defaults backfill. Still, note any required host config change in your PR.
+## Writing and documentation
 
-### 7. Preserve the documented exceptions
-These are intentional and must survive any refactor:
-- **Evolution Digital** is deliberately *absent* from `HANDLER_MAP` and dispatched from `main.py` (passive cross-port flow). Keep the side-door.
-- **MikroTik** netinstall/ZTP/BOOTP and the `MIKROTIK_OUIS` / ED-OUI gating are legitimately vendor-specific (they gate destructive operations). Do not "generalize" them away.
-- **Fingerprint probe ordering and confidence weights** are load-bearing (e.g. MikroTik `:8728` short-circuits first). Preserve order when refactoring detection.
+- **Terse GitHub text**: Keep GitHub posts, issue/PR titles and descriptions, review comments, commit messages, docs, and new or changed code comments and docstrings terse and in plain words (bottom line first, cut filler) so agents avoid bloated context—code is what matters. Do not rewrite existing comments. Claude peers load `ai-copywriter`; others apply this rule directly.
+- **Documentation model restriction**: Only Neon (preferred), Astra, or Fable may update documentation. Lower models like Luna and Haiku must never update documentation; other models require testing first.
 
-### 8. Testing expectations
-There is **no hardware simulator** for most vendors, so:
-- Pure-enumeration / registry changes are fully unit-testable → they must be covered, and CI (`.github/workflows/test.yml`) must stay green.
-- Detection / handler-behavior changes carry real risk → lean on existing fixtures (`test_fingerprint.py`, `test_mikrotik_*detection*`, `test_handler_properties.py`, `test_provision_flow.py`) and assert **identical** outcomes.
-- Keep `test_vendor_registry.py` and `test_vendor_golden.py` green; they guard derived views, add/remove behavior, imports and ordering.
+## Commands
 
-For hardware API, firmware, configuration, and verification changes, follow
-`docs/BENCH_EVIDENCE.md`. Check the exact model and firmware evidence before
-you infer an endpoint or payload. Keep raw HAR files and device backups in the
-secure bench evidence directory, and commit only redacted structure fixtures
-and confirmed facts.
+Install CI dependencies with `pip install -e ".[dev,web,snmp]"`. CI tests Python 3.11 and 3.13.
 
-### 9. Never leak secrets or private data
-Credentials, keys, tokens, and PSKs (device passwords, `MIKROTIK_ZTP_API_KEY`, the fleet `bootstrap_password` / onboarding passphrase, RADIUS secrets) must never be echoed, logged, or passed as CLI arguments — they land in `ps`, shell history, and the **un-scrubbable** chat transcript. Inject via env (`SSHPASS=… sshpass -e`) or stdin; extract only the field you need from a credential response; confirm presence by length/mask, not value. A secret the user shares — or that you fetch — may be stored in a **gitignored** local file (`.context/*.env`, `chmod 600`) or auto-memory and referenced from there, never re-printed and never committed. If something leaks, scrub reachable artifacts (task outputs, `/tmp`, history) and report exactly what and where; never rotate fleet-wide MikroTik bootstrap/onboarding secrets unilaterally (the onboarding PSK means a whole-fleet reflash).
+```bash
+pytest
+python scripts/check_docs.py
+python scripts/check_templates.py
+python scripts/check_bench_evidence.py --all --repo-only
+```
 
----
+Safety CI pinned checks: `gitleaks git --log-opts="<base>..<head>" --redact --no-banner --exit-code 1 .`, `actionlint -color`, `zizmor --min-severity high .github/workflows/`, `pip-audit --requirement requirements.txt --progress-spinner off`.
 
-### 10. Field ownership and evidence decide values
+## Python 3.11 floor
 
-Every config field has one owner (`fleet_policy`, `role`, `secret`,
-`device_default`, `mode_action`); see `docs/PROVISIONING_NORTH_STAR.md`. A
-handler declares one `FIELD_OWNERSHIP` table. `scripts/check_templates.py`
-refuses a template that carries a secret, a device default, a site identity,
-or an unclassified field. Every value in a template or handler table must
-trace to a `values` path in a redacted bench fixture; a change starts with a
-new fixture. A post-provision mode is offered only after both transition
-directions are recorded in a bench manifest (`provisioner/qualification.py`).
-Never write a device default. Never put a secret in a template. Before
-changing a device endpoint or request shape, read the capture summary next to
-the HAR (`bench-evidence/<vendor>/<model>/<firmware>/capture-summary.md`) and
-cite it.
+Host runs Python 3.13; supported floor is 3.11 (no transpile step; CI runs both). Do not use PEP 695 type/generic syntax, `itertools.batched`, or `typing.override`.
 
----
+## Scoped directory instructions
 
-### 11. Write GitHub text and code comments plainly
+Read the nearest directory `AGENTS.md` before changing files in that directory.
 
-Every contributor, human or agent, follows these writing rules for the text
-below. Use plain words. Put the bottom line first. Cut filler and AI tells.
-An agent that starts a worker puts this rule in the worker's prompt.
+| Directory | Instructions |
+| --- | --- |
+| `provisioner/` | [AGENTS.md](provisioner/AGENTS.md) |
+| `provisioner/firmware_sources/` | [AGENTS.md](provisioner/AGENTS.md) |
+| `configs/` | [AGENTS.md](configs/AGENTS.md) |
+| `provisioner/web/` | [AGENTS.md](provisioner/web/AGENTS.md) |
+| `image/` | [AGENTS.md](image/AGENTS.md) |
+| `systemd/` | [AGENTS.md](image/AGENTS.md) |
+| `tests/` | [AGENTS.md](tests/AGENTS.md) |
+| `bench-evidence/` | [AGENTS.md](tests/AGENTS.md) |
 
-Claude agents load the `ai-copywriter` skill before they write this text.
-Other agents do not need that skill. They apply the rules in this section
-directly.
-
-The rule covers:
-
-- issue and PR titles and bodies;
-- PR comments, issue comments, and review-thread replies;
-- commit messages, because GitHub shows them;
-- sign-off packets and bot status comments;
-- code comments and docstrings in new or changed code.
-
-It does not require a rewrite of existing comments.
-
-## Anti-patterns (do not do)
-
-- Taking a config value from a chat, a screenshot, or a single field export instead of a committed fixture; or writing a field the contract classifies as a device default
-
-- Vendor branching in `base.py` / shared modules instead of a handler property.
-- Introducing another place that enumerates vendors instead of deriving from an existing registry.
-- `{{placeholder}}` syntax in config templates.
-- Python 3.10+ syntax.
-- Removing a vendor by deleting its handler or firmware-source file but leaving its import / `SOURCE_MAP` / credentials / fingerprint / setup-tools per-vendor dict entries (S1 crash or S2 silent breakage).
-- Generalizing the Evolution Digital side-door or MikroTik netinstall/OUI gating.
-- Reordering fingerprint probes or changing confidence weights without fixture-backed verification.
-- Echoing/logging a secret value or passing one as a CLI argument instead of via env/stdin; writing a secret to a committed file instead of a gitignored `.context/*.env`.
-
----
-
-## Definition of a clean vendor change
-
-The spec and enum agree, derived consumers update without manual vendor lists,
-resolver and detection tests cover the new hardware and existing siblings, and
-the full suite plus docs/Python 3.9/template/evidence gates pass. Record actual
-hardware qualification separately. Adding a model never automatically validates
-its family or authorizes copying captured secrets into a template.
+Reviewers and owners use [safety and bench checks](https://github.com/isolson/agentic-processes/blob/master/docs/safety-and-bench-checks.md) for bench, safety-gate, deploy, and test work.

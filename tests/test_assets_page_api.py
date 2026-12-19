@@ -84,6 +84,65 @@ def test_host_credentials_put_edits_the_system_config(tmp_path, monkeypatch):
     assert client.put("/api/host-credentials/nope", json={"wpa_key": "x"}).status_code == 400
 
 
+def test_transient_profile_rejects_credential_writes_before_side_effects(tmp_path, monkeypatch):
+    from provisioner.web import api
+
+    client, config = _client(tmp_path, monkeypatch)
+    config.provisioning.transient_credentials_only = True
+    client.app.state.provisioner.port_manager = object()
+    system_config = tmp_path / "etc" / "config.yaml"
+    system_config.parent.mkdir(parents=True)
+    system_config.write_text("credentials: {}\n")
+    monkeypatch.setattr("provisioner.web.api._get_system_config_path", lambda: system_config)
+    api._credential_overrides.clear()
+
+    response = client.post("/api/provision", json={"port_number": 5, "custom_password": "typed-value"})
+    assert response.status_code == 403
+    assert api._credential_overrides == {}
+
+    response = client.post("/api/credentials", json={
+        "port_number": 5,
+        "username": "admin",
+        "password": "typed-value",
+        "device_type": "mikrotik",
+    })
+    assert response.status_code == 403
+    assert api._credential_overrides == {}
+
+    response = client.post("/api/default-credentials/mikrotik", json={
+        "username": "admin",
+        "password": "stored-value",
+    })
+    assert response.status_code == 403
+    assert not (tmp_path / "credentials.json").exists()
+
+    response = client.put("/api/host-credentials/cambium", json={"wpa_key": "host-value"})
+    assert response.status_code == 403
+    assert system_config.read_text() == "credentials: {}\n"
+
+
+def test_default_profile_still_accepts_credential_writes(tmp_path, monkeypatch):
+    from provisioner.web import api
+
+    client, _config = _client(tmp_path, monkeypatch)
+    api._credential_overrides.clear()
+    response = client.post("/api/credentials", json={
+        "port_number": 5,
+        "username": "admin",
+        "password": "temporary-test-value",
+        "device_type": "mikrotik",
+    })
+    assert response.status_code == 200
+    assert api._credential_overrides[5].password == "temporary-test-value"
+
+    response = client.post("/api/default-credentials/mikrotik", json={
+        "username": "admin",
+        "password": "local-test-value",
+    })
+    assert response.status_code == 200
+    assert json.loads((tmp_path / "credentials.json").read_text())["mikrotik"][0]["password"] == "local-test-value"
+
+
 def test_upload_infers_side_mode_and_export_firmware(tmp_path, monkeypatch):
     from provisioner.handlers.cambium import CambiumHandler
 

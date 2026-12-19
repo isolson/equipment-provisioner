@@ -162,6 +162,7 @@ class Provisioner:
             base_interface=self.config.network.interface,
             vlan_start=self.config.ports.vlan_start,
             num_ports=self.config.ports.num_ports,
+            disabled_ports=self.config.ports.disabled,
             local_ip_base=self.config.ports.local_ip,
             management=mgmt_config,
             setup_vlans=self._use_vlan_mode,
@@ -175,7 +176,8 @@ class Provisioner:
         )
         await self.port_manager.setup()
         self.port_manager.on_device_detected(self._on_port_device_detected)
-        self.port_manager.on_device_in_bootp(self._on_port_device_in_bootp)
+        if self.config.features.netinstall_enabled:
+            self.port_manager.on_device_in_bootp(self._on_port_device_in_bootp)
 
         # Initialize telemetry
         telemetry.init(self.config.analytics)
@@ -290,7 +292,7 @@ class Provisioner:
         gates that _on_port_device_detected uses). Runs the same Netinstall
         pipeline the manual UI button triggers via /api/netinstall.
         """
-        from .web.api import _run_netinstall
+        from .web.api import _run_netinstall, _run_clean_netinstall
 
         logger.info(
             f"Auto-Netinstall triggered on port {port_num} for {mac} — starting pipeline"
@@ -308,7 +310,15 @@ class Provisioner:
 
         # Run as a cancellable task; mirror _on_port_device_detected behavior
         # so unexpected unplug during the long Netinstall window cleans up.
-        task = asyncio.create_task(_run_netinstall(self, port_num))
+        selection = self.port_manager.take_netinstall_selection(port_num)
+        if selection and selection[0] == "clean":
+            task = asyncio.create_task(_run_clean_netinstall(self, port_num, selection[1]))
+        else:
+            state = self.port_manager.port_states.get(port_num)
+            if state and state.clean_netinstall_blocked:
+                logger.info("Clean Netinstall selection on port %s cannot start; gateway flow is suppressed", port_num)
+                return
+            task = asyncio.create_task(_run_netinstall(self, port_num))
         if port_num in self.port_manager.port_states:
             self.port_manager.port_states[port_num].provisioning_task = task
 
@@ -330,6 +340,11 @@ class Provisioner:
             f"Device detected on port {port_num}: {device_type}"
             f"{' at ' + device_ip if device_ip else ' (passive/no-IP)'}"
         )
+        state = self.port_manager.port_states.get(port_num) if self.port_manager is not None else None
+        if state and state.clean_netinstall_blocked:
+            state.clean_netinstall_blocked = False
+            logger.info("Post-Netinstall detection on port %s is isolated from gateway provisioning", port_num)
+            return
 
         # Wake display if configured.  Don't gate on is_sleeping(): native
         # X DPMS can turn off the screen without our knowledge, and wake()
@@ -341,6 +356,17 @@ class Provisioner:
             await display.wake()
             from .web.websocket import notify_display_state
             await notify_display_state(sleeping=False)
+
+        if not self.config.provisioning.auto_provision:
+            logger.info("Automatic provisioning is disabled; device is ready for manual start")
+            return
+
+        handler_class = (
+            self.handler_manager.handler_class_for(device_type)
+            if self.handler_manager else None
+        )
+        if handler_class and getattr(handler_class, "needs_site_job", False):
+            return
 
         # Spawn provisioning as a cancellable task
         task = asyncio.create_task(self._run_port_provisioning(port_num, device_type, device_ip))
@@ -422,6 +448,7 @@ class Provisioner:
         self, port_num: int, device_type: str, device_ip: Optional[str],
         custom_credentials: Optional[Dict[str, str]] = None,
         provision_request=None,
+        business_switch_job=None,
     ) -> bool:
         """Provision a device detected on a VLAN port.
 
@@ -737,6 +764,7 @@ class Provisioner:
                 firmware_lookup_callback=firmware_lookup,
                 custom_credentials=custom_credentials,
                 config_backup=self.config.features.config_backup,
+                business_switch_job=business_switch_job,
             )
 
             # Update MAC address and serial in checklist and DB if we got device info

@@ -248,6 +248,10 @@ class PortState:
     last_provisioned_mac: Optional[str] = None  # MAC of the last successfully provisioned device — cooldown is bypassed when a different MAC appears
     last_bootp_fired_at: Optional[float] = None  # Timestamp of last BOOTP-triggered Netinstall fire — gates short retry cooldown regardless of outcome
     last_bootp_fired_mac: Optional[str] = None  # MAC from the last BOOTP-triggered Netinstall fire
+    netinstall_class: Optional[str] = None
+    netinstall_version: Optional[str] = None
+    netinstall_expires_at: Optional[float] = None
+    clean_netinstall_blocked: bool = False
     expecting_reboot: bool = False
     provisioning_task: Optional[asyncio.Task] = None  # Reference to active provisioning task for cancellation
     link_down_grace_task: Optional[asyncio.Task] = None  # Delayed cancel task for link flaps during provisioning
@@ -274,6 +278,7 @@ class PortState:
     boot_wait_started: Optional[float] = None  # When the current boot wait began
     # Active post-provision mode change: {id, mode, started, steps, status}
     mode_job: Optional[Dict[str, Any]] = None
+    business_switch_job: Optional[Dict[str, Any]] = None
     # Seconds until auto-provisioning may run again for the same unit.
     reprovision_wait: int = 0
 
@@ -324,6 +329,7 @@ class PortManager:
         setup_vlans: bool = True,
         mode_config_enabled: bool = False,
         events_path: Optional[str] = None,
+        disabled_ports: Optional[List[int]] = None,
     ):
         """Initialize port manager.
 
@@ -338,12 +344,16 @@ class PortManager:
                 When False, treat the base interface as the single provisioning
                 port (no VLANs, no management subinterface) — the no-switch
                 single-port deployment. num_ports is forced to 1 in this mode.
+            disabled_ports: Port numbers to skip entirely in VLAN mode. A
+                disabled port gets no VLAN interface and no port state, so
+                switch events and detection ignore it.
         """
         self.base_interface = base_interface
         self.vlan_start = vlan_start
         self.setup_vlans = setup_vlans
         # Single-port mode collapses to one port on the base interface.
         self.num_ports = num_ports if setup_vlans else 1
+        self.disabled_ports = set(disabled_ports or ()) if setup_vlans else set()
         self.local_ip_base = local_ip_base
         self.management = management or ManagementConfig()
         self.mode_config_enabled = mode_config_enabled
@@ -366,6 +376,7 @@ class PortManager:
         # (port_number, client_mac). Used to auto-trigger Netinstall without
         # the tech having to click the UI button.
         self._on_device_in_bootp: List[Callable[[int, str], Awaitable[None]]] = []
+        self._netinstall_selection_lock = threading.Lock()
         self._bootp_listener_tasks: Dict[int, asyncio.Task] = {}
 
         self._running = False
@@ -401,6 +412,9 @@ class PortManager:
 
         for i in range(self.num_ports):
             port_num = i + 1
+            if port_num in self.disabled_ports:
+                logger.info(f"Port {port_num} is disabled in config; skipping")
+                continue
             vlan_id = self.vlan_start + i
             interface_name = f"{self.base_interface}.{vlan_id}"
 
@@ -673,6 +687,49 @@ class PortManager:
         """
         self._on_device_in_bootp.append(callback)
 
+    def arm_netinstall(self, port_num: int, version: str, expires_at: float) -> bool:
+        """Arm one clean Netinstall selection unless the port is busy."""
+        with self._netinstall_selection_lock:
+            state = self.port_states.get(port_num)
+            if state is None or state.provisioning:
+                return False
+            state.netinstall_class = "clean"
+            state.netinstall_version = version
+            state.netinstall_expires_at = expires_at
+            state.clean_netinstall_blocked = False
+            return True
+
+    def take_netinstall_selection(self, port_num: int) -> Optional[Tuple[str, str]]:
+        """Atomically consume a live selection and claim the port."""
+        with self._netinstall_selection_lock:
+            state = self.port_states.get(port_num)
+            if state is None or state.provisioning:
+                return None
+            if state.netinstall_class != "clean" or not state.netinstall_version:
+                return None
+            selected = (state.netinstall_class, state.netinstall_version)
+            expired = state.netinstall_expires_at is None or state.netinstall_expires_at <= time.time()
+            state.netinstall_class = None
+            state.netinstall_version = None
+            state.netinstall_expires_at = None
+            if expired:
+                state.clean_netinstall_blocked = True
+                return None
+            state.provisioning = True
+            state.clean_netinstall_blocked = True
+            return selected
+
+    def cancel_netinstall(self, port_num: int) -> bool:
+        with self._netinstall_selection_lock:
+            state = self.port_states.get(port_num)
+            if state is None or state.provisioning:
+                return False
+            state.netinstall_class = None
+            state.netinstall_version = None
+            state.netinstall_expires_at = None
+            state.clean_netinstall_blocked = False
+            return True
+
     BOOTP_SNIFF_WINDOW_SEC = 60
     async def start_bootp_listeners(self) -> None:
         """Spawn one long-running BOOTP sniffer per enabled port.
@@ -761,6 +818,10 @@ class PortManager:
                 logger.debug(
                     f"Port {port_num} BOOTP from {mac} ignored — provisioning in flight"
                 )
+                continue
+
+            if state.clean_netinstall_blocked:
+                logger.info("BOOTP on port %s ignored during clean Netinstall window", port_num)
                 continue
 
             # A successful run intentionally preserves COMPLETE/checklist state
@@ -1818,6 +1879,7 @@ class PortManager:
         state.device_type = None
         state.boot_wait_started = None
         state.mode_job = None
+        state.business_switch_job = None
         state.device_ip = None
         state.device_mac = None
         state.device_serial = None
@@ -1912,6 +1974,15 @@ class PortManager:
         """
         if port_num in self.port_states:
             state = self.port_states[port_num]
+            job = state.business_switch_job
+            if job and (
+                (mac and job.get("mac") and job["mac"].lower() != mac.lower())
+                or (serial and job.get("serial") and job["serial"] != serial)
+            ):
+                state.business_switch_job = None
+            elif job:
+                job["mac"] = job.get("mac") or mac
+                job["serial"] = job.get("serial") or serial
             if mac:
                 state.device_mac = mac
                 state.checklist.mac_address = mac
@@ -2200,6 +2271,17 @@ class PortManager:
         self._ensure_events_loaded()
         state.reprovision_wait = self._reprovision_wait(state, current_time)
         workflow = workflow_for_port(state, self.mode_config_enabled)
+        from .handler_manager import HandlerManager
+
+        handler_class = (
+            HandlerManager.handler_class_for(state.device_type)
+            if state.device_type else None
+        )
+        needs_site_job = (
+            bool(getattr(handler_class, "needs_site_job", False))
+            if handler_class else False
+        )
+        site_job = state.business_switch_job if needs_site_job else None
         return {
             "vlan_id": state.vlan_id,
             "link_up": state.link_up,
@@ -2211,6 +2293,10 @@ class PortManager:
             "device_model": state.device_model,
             "firmware_version": state.firmware_version,
             "provisioning": state.provisioning,
+            "clean_netinstall_blocked": state.clean_netinstall_blocked,
+            "netinstall_class": state.netinstall_class if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
+            "netinstall_version": state.netinstall_version if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
+            "netinstall_expires_at": state.netinstall_expires_at if state.netinstall_expires_at and state.netinstall_expires_at > current_time else None,
             "link_speed": state.link_speed,
             "waiting_for_boot": state.waiting_for_boot,
             "boot_wait_remaining": (
@@ -2236,6 +2322,8 @@ class PortManager:
             "event_seq": state.event_seq,
             "run_id": state.run_id,
             "mode_job": state.mode_job,
+            "needs_site_job": needs_site_job and site_job is None,
+            "business_switch_job": site_job,
             "reprovision_wait": state.reprovision_wait,
         }
 
@@ -2788,6 +2876,7 @@ def init_port_manager(
     simple_subnet: Optional[str] = None,
     mode_config_enabled: bool = False,
     events_path: Optional[str] = None,
+    disabled_ports: Optional[List[int]] = None,
 ) -> PortManager:
     """Initialize the global port manager.
 
@@ -2801,6 +2890,7 @@ def init_port_manager(
         simple_subnet: When setup_vlans is False, a CIDR to ARP-sweep for
             DHCP-addressed devices outside the vendor link-local list.
         mode_config_enabled: Expose handler-supported AP/PTP actions.
+        disabled_ports: Port numbers the provisioner leaves alone.
     """
     global _port_manager
     pm = PortManager(
@@ -2812,6 +2902,7 @@ def init_port_manager(
         setup_vlans=setup_vlans,
         events_path=events_path,
         mode_config_enabled=mode_config_enabled,
+        disabled_ports=disabled_ports,
     )
     if not setup_vlans and simple_subnet:
         pm._simple_subnet = simple_subnet

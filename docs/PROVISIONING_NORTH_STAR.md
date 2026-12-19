@@ -5,12 +5,12 @@ the device's final radio role.
 
 ## The invariant
 
-Every supported radio follows this order:
+Use this flow for a radio with a verified SM baseline:
 
 1. Detect and identify the model.
-2. Apply the verified standard SM baseline.
-3. Apply firmware and verify the device.
-4. Elevate the device to AP or PTP only when an operator requests it.
+2. Apply firmware and the standard SM baseline in the handler's order.
+3. Verify the device.
+4. Elevate the device to AP or PTP only when an operator requests a qualified transition.
 
 The SM baseline is the safe starting state. AP is an explicit deployment
 choice. AP setup requires its own approved profile, such as a tower direction.
@@ -83,7 +83,7 @@ groups. A field that no contract names is a device default.
 | `role` | The SM baseline writes it. Read-back verifies the exact value. These fields define the radio role. |
 | `secret` | Only the handler secret path writes it, from the host credentials. Never in a template. Never logged. Presence only. |
 | `device_default` | Never written. Optionally verified unchanged against the no-config fixture. |
-| `mode_action` | Never in the SM baseline. Only the explicit AP or PTP workflow writes it. |
+| `mode_action` | Never in the SM baseline. Only the explicit AP or PTP workflow writes it. Exception: the Cambium handler writes the detected model as the device name in a standard SM run (see `docs/cambium-config.md`). |
 
 Each handler declares one table (`FIELD_OWNERSHIP`). The shared module
 `provisioner/field_ownership.py` lints templates, derives verification, and

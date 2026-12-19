@@ -40,7 +40,7 @@ async def run_standalone(
     config_path: str = "config.yaml",
 ):
     """Run the web server with an integrated provisioner."""
-    from .config import load_config, set_config
+    from .config import TransientCredentialsConfigError, load_config, set_config
     from .db import init_db
     from .main import Provisioner
     from .web.app import create_app
@@ -52,6 +52,13 @@ async def run_standalone(
     try:
         config = load_config(config_path)
         set_config(config)
+    except TransientCredentialsConfigError:
+        logger.error(
+            "Transient credential validation failed; refusing integrated web startup."
+        )
+        raise RuntimeError(
+            "Transient credential validation failed; refusing integrated web startup."
+        ) from None
     except FileNotFoundError:
         logger.warning(f"Config file not found: {config_path}, using defaults")
         config = None
@@ -87,6 +94,13 @@ async def run_standalone(
             await provisioner.setup()
             logger.info("Provisioner initialized")
         except Exception as e:
+            if config.provisioning.transient_credentials_only:
+                logger.error(
+                    "Transient-only provisioner setup failed; refusing integrated web startup."
+                )
+                raise RuntimeError(
+                    "Transient-only provisioner setup failed; refusing integrated web startup."
+                ) from None
             logger.warning(f"Provisioner setup failed: {e}")
             provisioner = None
     

@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 import tarfile
 import uuid
 from datetime import datetime
@@ -98,6 +99,8 @@ class PortStatus(BaseModel):
     event_seq: int = 0
     run_id: Optional[str] = None
     mode_job: Optional[Dict[str, Any]] = None
+    needs_site_job: bool = False
+    business_switch_job: Optional[Dict[str, Any]] = None
     firmware_version: Optional[str] = None
     reprovision_wait: int = 0
 
@@ -124,6 +127,8 @@ class ProvisionRequest(TaranaSettingsRequest):
     # None falls back to config.yaml provisioning.default_role. Absent in
     # old clients, so requests are wire-compatible. UI exposure is R2.
     role: Optional[str] = None
+    site: Optional[str] = None
+    unit: Optional[int] = Field(default=None, strict=True, ge=1, le=99)
 
 
 class ProvisionResponse(BaseModel):
@@ -136,6 +141,12 @@ class ProvisionResponse(BaseModel):
 class NetinstallRequest(BaseModel):
     """Request to run Netinstall on a port (MikroTik BOOTP mode)."""
     port_number: int
+
+
+class NetinstallClassRequest(BaseModel):
+    port_number: int
+    netinstall_class: str
+    version: Optional[str] = None
 
 
 class ApplyModeRequest(BaseModel):
@@ -260,6 +271,28 @@ async def get_port_events(
 _credential_overrides: Dict[int, CredentialOverride] = {}
 
 
+def _validate_business_switch_job(site: str, unit: int, device_type: str) -> str:
+    if not re.fullmatch(r"[a-z0-9]{2,12}", site or ""):
+        raise HTTPException(
+            status_code=422,
+            detail="Site must use 2 to 12 lowercase letters or digits",
+        )
+    if isinstance(unit, bool) or not isinstance(unit, int) or not 1 <= unit <= 99:
+        raise HTTPException(
+            status_code=422,
+            detail="Unit must be an integer from 1 through 99",
+        )
+    hostname = "th.%s.sw%02d" % (site, unit)
+    handler_class = HandlerManager.handler_class_for(device_type)
+    limit = getattr(handler_class, "max_hostname_length", None) if handler_class else None
+    if limit is not None and len(hostname) > limit:
+        raise HTTPException(
+            status_code=422,
+            detail="Derived hostname exceeds the device hostname limit",
+        )
+    return hostname
+
+
 @router.get("/device-settings")
 async def get_device_settings(request: Request):
     """Get device-type-specific provisioning settings (defaults for UI)."""
@@ -345,6 +378,12 @@ async def provision_device(
     port_manager = provisioner.port_manager
     if not port_manager:
         raise HTTPException(status_code=503, detail="Port manager not available")
+
+    if req.custom_password and _transient_credentials_only(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Custom device credentials are disabled in this profile",
+        )
     
     # Check if port exists and has a device
     port_status = port_manager.get_port_status()
@@ -357,6 +396,34 @@ async def provision_device(
     
     if status["provisioning"]:
         raise HTTPException(status_code=409, detail="Port already provisioning")
+
+    handler_class = HandlerManager.handler_class_for(status["device_type"])
+    needs_site_job = (
+        bool(getattr(handler_class, "needs_site_job", False))
+        if handler_class else False
+    )
+    if needs_site_job:
+        state = port_manager.port_states[req.port_number]
+        if req.site is not None or req.unit is not None:
+            if req.site is None or req.unit is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Site and unit are both required",
+                )
+            _validate_business_switch_job(req.site, req.unit, status["device_type"])
+            state.business_switch_job = {
+                "site": req.site,
+                "unit": req.unit,
+                "mac": status.get("device_mac"),
+                "serial": status.get("device_serial"),
+            }
+        job = state.business_switch_job
+        if not job:
+            raise HTTPException(status_code=422, detail="Enter a site and unit before starting")
+        _validate_business_switch_job(job["site"], job["unit"], status["device_type"])
+        req.site, req.unit = job["site"], job["unit"]
+    else:
+        req.site = req.unit = None
 
     # The provision flow uses the saved operator ID when the request has none.
     # Check the saved value against the same range before work starts.
@@ -387,6 +454,7 @@ async def provision_device(
         status["device_type"],
         status["device_ip"],
         req,
+        dict(state.business_switch_job) if needs_site_job else None,
     )
     
     return ProvisionResponse(
@@ -470,6 +538,9 @@ async def netinstall_device(
     if not provisioner:
         raise HTTPException(status_code=503, detail="Provisioner not available")
 
+    if not provisioner.config.features.netinstall_enabled:
+        raise HTTPException(status_code=403, detail="Netinstall is disabled")
+
     port_manager = provisioner.port_manager
     if not port_manager:
         raise HTTPException(status_code=503, detail="Port manager not available")
@@ -510,6 +581,47 @@ async def netinstall_device(
         success=True,
         message=f"Netinstall started for port {req.port_number}",
     )
+
+
+@router.post("/netinstall-class", response_model=ProvisionResponse)
+async def set_netinstall_class_endpoint(req: NetinstallClassRequest, request: Request):
+    """Arm or cancel the clean Netinstall selection for one port.
+
+    An expired selection blocks BOOTP on that port until the operator cancels
+    it or arms a new selection.
+    """
+    provisioner = request.app.state.provisioner
+    pm = getattr(provisioner, "port_manager", None) if provisioner else None
+    if pm is None or req.port_number not in pm.port_states:
+        raise HTTPException(status_code=404, detail="Port not found")
+    if req.netinstall_class == "cancel":
+        if not pm.cancel_netinstall(req.port_number):
+            raise HTTPException(status_code=409, detail="Port is busy")
+        return ProvisionResponse(success=True, message="Clean Netinstall cancelled")
+    if req.netinstall_class != "clean":
+        raise HTTPException(status_code=400, detail="Unknown Netinstall class")
+    if not req.version or not re.fullmatch(r"\d+(?:\.\d+)+", req.version):
+        raise HTTPException(status_code=400, detail="Invalid RouterOS version")
+    fw_dir = provisioner.firmware_manager.firmware_path / "mikrotik"
+    packages = _select_npk_for_version(fw_dir, req.version)
+    if not packages:
+        raise HTTPException(status_code=400, detail="RouterOS packages for this version are missing")
+    if not pm.arm_netinstall(req.port_number, req.version, time.time() + 1800):
+        raise HTTPException(status_code=409, detail="Port is busy")
+    return ProvisionResponse(success=True, message=f"Clean Netinstall armed for RouterOS {req.version}")
+
+
+def _select_npk_for_version(firmware_dir: Path, version: str) -> List[str]:
+    """Return every RouterOS architecture package for one exact version."""
+    selected = []
+    for path in firmware_dir.glob("*.npk"):
+        match = _NPK_NAME_RE.match(path.name)
+        if not match or match.group("package").lower() != "routeros":
+            continue
+        found_version = match.group("version_after_arch") or match.group("version_first")
+        if found_version == version:
+            selected.append(str(path))
+    return sorted(selected)
 
 
 def _ship_ready_issues(readback: Dict[str, Any]) -> List[str]:
@@ -558,6 +670,30 @@ def _mikrotik_netinstall_label_payload(config, info) -> Optional[Dict[str, Any]]
         "model": getattr(info, "model", None) or "",
         "copies": getattr(printer, "copies", 1),
     }
+
+
+async def _run_clean_netinstall(provisioner, port_number: int, version: str):
+    """Flash only the selected RouterOS version and leave factory config."""
+    from provisioner.handlers.mikrotik import MikrotikHandler
+    from provisioner.web.websocket import notify_port_change, notify_provisioning_completed
+
+    pm = provisioner.port_manager
+    pm.mark_port_provisioning(port_number, True)
+    pm.reset_checklist(port_number)
+    interface = pm.get_interface_for_port(port_number)
+    files = _select_npk_for_version(provisioner.firmware_manager.firmware_path / "mikrotik", version)
+    try:
+        if not files:
+            raise RuntimeError(f"RouterOS {version} packages are missing")
+        handler = MikrotikHandler(ip="192.168.88.1", credentials={}, interface=interface)
+        ok = await handler.netinstall(firmware_paths=files, interface=interface, clean=True)
+        pm.mark_port_provisioning(port_number, False, success=ok, error=None if ok else "Clean Netinstall failed")
+        await notify_port_change(port_number, pm._get_single_port_status(port_number))
+        await notify_provisioning_completed(port_number, 0, ok, {"message": f"Clean Netinstall {('complete' if ok else 'failed')}"})
+    except Exception as exc:
+        pm.mark_port_provisioning(port_number, False, success=False, error=str(exc)[:200])
+        await notify_port_change(port_number, pm._get_single_port_status(port_number))
+        await notify_provisioning_completed(port_number, 0, False, {"message": str(exc)[:200]})
 
 
 async def _run_netinstall(provisioner, port_number: int):
@@ -973,15 +1109,25 @@ async def _run_netinstall(provisioner, port_number: int):
 
 
 @router.post("/credentials", response_model=Dict[str, str])
-async def set_credentials(creds: CredentialOverride):
+async def set_credentials(creds: CredentialOverride, request: Request):
     """Set temporary credential override for a port."""
+    if _transient_credentials_only(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Credential overrides are disabled in this profile",
+        )
     _credential_overrides[creds.port_number] = creds
     return {"message": f"Credentials set for port {creds.port_number}"}
 
 
 @router.delete("/credentials/{port_number}")
-async def clear_credentials(port_number: int):
+async def clear_credentials(port_number: int, request: Request):
     """Clear credential override for a port."""
+    if _transient_credentials_only(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Credential overrides are disabled in this profile",
+        )
     if port_number in _credential_overrides:
         del _credential_overrides[port_number]
     return {"message": f"Credentials cleared for port {port_number}"}
@@ -1011,6 +1157,7 @@ async def _run_provisioning(
     device_type: str,
     device_ip: str,
     req: ProvisionRequest,
+    business_switch_job: Optional[Dict[str, Any]] = None,
 ):
     """Run provisioning in background task.
 
@@ -1044,6 +1191,7 @@ async def _run_provisioning(
             device_ip,
             custom_credentials=custom_credentials,
             provision_request=req,
+            business_switch_job=business_switch_job,
         )
 
         # Clear credentials after use
@@ -1064,6 +1212,10 @@ async def _run_provisioning(
             state.expecting_reboot = False
         if not cancelled:
             provisioner.port_manager.mark_port_provisioning(port_number, False, success=success)
+            state = provisioner.port_manager.port_states.get(port_number)
+            if success or not getattr(state, "needs_credentials", False):
+                if state is not None:
+                    state.business_switch_job = None
 
 
 # ============================================================================
@@ -1373,6 +1525,13 @@ def _get_data_path(request: Request) -> Path:
     return Path("/var/lib/provisioner/repo")
 
 
+def _transient_credentials_only(request: Request) -> bool:
+    provisioner = getattr(request.app.state, "provisioner", None)
+    config = getattr(provisioner, "config", None)
+    provisioning = getattr(config, "provisioning", None)
+    return bool(getattr(provisioning, "transient_credentials_only", False))
+
+
 def _get_system_config_path() -> Path:
     """Get the system config.yaml path."""
     return Path("/etc/provisioner/config.yaml")
@@ -1506,6 +1665,8 @@ async def setup_bundle_import(
             config_path=_get_system_config_path(),
             env_path=_get_system_env_path(),
             apply_system_files=apply_system_files,
+            allow_credential_files=not _transient_credentials_only(request),
+            allow_system_files=not _transient_credentials_only(request),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1550,8 +1711,13 @@ async def setup_bundle_export(request: Request, include_system_files: bool = Fal
 
 
 @router.post("/setup/switch/configure")
-async def setup_switch_configure(body: SetupSwitchRequest):
+async def setup_switch_configure(body: SetupSwitchRequest, request: Request):
     """Configure a MikroTik switch for the provisioning bench."""
+    if _transient_credentials_only(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Switch setup is disabled in this profile",
+        )
     script_path = _get_repo_root() / "scripts" / "setup_switch.sh"
     if not script_path.exists():
         raise HTTPException(status_code=500, detail="setup_switch.sh not found")
@@ -3097,6 +3263,11 @@ async def add_credential(
     credential: DefaultCredential,
 ):
     """Add a custom credential for a device type."""
+    if _transient_credentials_only(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Stored device credentials are disabled in this profile",
+        )
     logger.info(f"POST /default-credentials/{device_type} - Adding credential for user: {credential.username}")
 
     if device_type not in provisionable_device_types():
@@ -3136,6 +3307,12 @@ async def delete_credential(
     """Delete a custom credential by index."""
     if device_type not in provisionable_device_types():
         raise HTTPException(status_code=400, detail=f"Invalid device type: {device_type}")
+
+    if _transient_credentials_only(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Stored device credentials are disabled in this profile",
+        )
 
     credentials = _load_credentials(request)
 
@@ -3841,10 +4018,20 @@ async def get_host_credentials(request: Request):
 
 
 @router.put("/host-credentials/{device_type}")
-async def put_host_credentials(device_type: str, body: HostCredentialUpdate):
+async def put_host_credentials(
+    device_type: str,
+    body: HostCredentialUpdate,
+    request: Request,
+):
     """Set credential keys in the host config.yaml. A service restart applies them."""
     global _host_config_restart_required
     from ..host_config import set_credential_values
+
+    if _transient_credentials_only(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Host device credentials are disabled in this profile",
+        )
 
     device_type = _validate_device_type(device_type)
     path = _get_system_config_path()

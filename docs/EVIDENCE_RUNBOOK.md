@@ -62,6 +62,18 @@ provisioner writes must trace to a capture made this way.
    must be captured with the reconnect on the new VLAN, or it is not proven.
 3. Export the backup again. Save the HAR.
 
+## MikroTik RouterOS 7.20+ first login (SSH)
+
+Connect the laptop directly to a factory-state hEX S and disconnect other
+networks. Record the router host key:
+`ssh-keyscan -t ed25519,rsa 192.168.88.1 > ~/routeros-first-login.known_hosts`.
+Try this dry run first:
+`uv run --no-project --with asyncssh python3 scripts/capture_routeros_first_login.py --out ~/routeros-first-login --known-hosts ~/routeros-first-login.known_hosts --dry-run`.
+Then run the same command without `--dry-run`.
+Enter the sticker password and a new password when prompted. The script writes
+sanitized prompt, summary, and manifest files to that output folder. Copy the
+folder into the PR so the prompt sequence can be reviewed.
+
 ## After the capture
 
 1. Copy the raw files to the bench host:

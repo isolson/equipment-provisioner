@@ -6,10 +6,10 @@ import os
 import re
 import tempfile
 from pathlib import Path
-from typing import Any, ClassVar, Optional, Dict, Tuple
+from typing import Any, ClassVar, Optional, Dict, List, Tuple
 
 import yaml
-from pydantic import BaseModel, Field, create_model, field_validator
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError, create_model, field_validator
 from dotenv import load_dotenv
 
 from .vendor_ips import device_ips_vendors, primary_ip
@@ -97,6 +97,10 @@ class PortsConfig(BaseModel):
     """Port/VLAN configuration for multi-device provisioning."""
     vlan_start: int = Field(default=1991, ge=1, le=4094)
     num_ports: int = Field(default=6, ge=1, le=48)  # 6 ports for 8-port switch (7=WAN, 8=trunk)
+    # Switch ports the provisioner leaves alone: no VLAN interface, no
+    # detection, no provisioning, no reset. Use for a port that carries
+    # something else, such as an out-of-band device.
+    disabled: List[int] = Field(default_factory=list)
     local_ip: str = "169.254.1.2"
     device_ips: DeviceIPsConfig = Field(default_factory=DeviceIPsConfig)
 
@@ -299,6 +303,7 @@ class FeaturesConfig(BaseModel):
     device_overrides: bool = False      # MAC-based device override provisioning
     apply_config_ubiquiti: bool = False # Ubiquiti config application
     apply_config_tarana: bool = False   # Tarana config application (stub)
+    netinstall_enabled: bool = True      # Manual and automatic MikroTik Netinstall
 
 
 class ProvisioningConfig(BaseModel):
@@ -311,6 +316,12 @@ class ProvisioningConfig(BaseModel):
     configs exactly as before role overlays existed.
     """
     default_role: Optional[str] = None
+    auto_provision: bool = True
+    transient_credentials_only: bool = False
+
+
+class TransientCredentialsConfigError(ValueError):
+    """A transient-only profile contains a persistent device credential."""
 
 
 class TaranaDeviceConfig(BaseModel):
@@ -599,6 +610,20 @@ def switch_management_credentials(config: Any) -> Tuple[str, str]:
     return creds.username, creds.password
 
 
+def _transient_credentials_only_enabled(raw_config: Any) -> bool:
+    if not isinstance(raw_config, dict):
+        return False
+    provisioning = raw_config.get("provisioning")
+    if not isinstance(provisioning, dict):
+        return False
+    try:
+        return TypeAdapter(bool).validate_python(
+            provisioning.get("transient_credentials_only", False)
+        )
+    except ValidationError:
+        return False
+
+
 def load_config(config_path: str = "config.yaml", env_file: str = ".env") -> Config:
     """Load configuration from YAML file and environment variables.
 
@@ -625,12 +650,45 @@ def load_config(config_path: str = "config.yaml", env_file: str = ".env") -> Con
     # Expand environment variables
     expanded_config = expand_env_vars(raw_config)
 
-    config = Config(**expanded_config)
+    try:
+        config = Config(**expanded_config)
+    except ValidationError:
+        if _transient_credentials_only_enabled(expanded_config):
+            raise TransientCredentialsConfigError(
+                "transient_credentials_only config validation failed"
+            ) from None
+        raise
 
     # Overlay runtime device-settings overrides (UI-editable, persisted).
     apply_device_settings_overrides(config)
 
+    if config.provisioning.transient_credentials_only:
+        validate_transient_credentials(config)
+
     return config
+
+
+def validate_transient_credentials(config: Config) -> None:
+    """Reject persistent device credentials in the transient-only profile."""
+    defaults = _default_credentials()
+    for device_type, credentials in config.credentials.items():
+        default = defaults.get(device_type)
+        if default is None or credentials != default:
+            raise TransientCredentialsConfigError(
+                "transient_credentials_only rejects non-default credentials"
+            )
+
+    management = getattr(config.network, "management", None)
+    if getattr(management, "switch_password", ""):
+        raise TransientCredentialsConfigError(
+            "transient_credentials_only rejects a switch password"
+        )
+
+    credentials_path = Path(config.data.local_path) / "credentials.json"
+    if credentials_path.exists():
+        raise TransientCredentialsConfigError(
+            "transient_credentials_only rejects an existing credentials.json file"
+        )
 
 
 # Global config instance (set by main.py)
