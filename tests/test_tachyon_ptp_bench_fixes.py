@@ -11,7 +11,7 @@ import pytest
 
 from provisioner.fingerprint import DeviceType
 from provisioner.handlers.tachyon import TachyonHandler
-from provisioner.web import api
+from provisioner.port_manager import PortManager
 from provisioner.web.api import ApplyModeRequest, _run_apply_mode
 
 ROGUE_PATH = ("network", "zones", "wan", "dhcp_snooping", "block_rogue_servers_enabled")
@@ -84,6 +84,9 @@ class _PortManager:
         self.mode_calls = []
         self.steps = []
         self.finished = []
+
+    def set_expecting_reboot(self, _port_number, expecting):
+        self.expecting_reboot = expecting
 
     def get_port_status(self):
         return {4: {"device_model": "TNA-303L-65", "firmware_version": "1.15.1"}}
@@ -162,8 +165,8 @@ class _ModeConfigManager:
         return deepcopy(template)
 
 
-async def _run(monkeypatch, handler, request):
-    port_manager = _PortManager()
+async def _run(monkeypatch, handler, request, port_manager=None):
+    port_manager = port_manager or _PortManager()
     provisioner = SimpleNamespace(
         port_manager=port_manager,
         handler_manager=SimpleNamespace(get_handler=lambda *args, **kwargs: handler),
@@ -177,15 +180,54 @@ async def _run(monkeypatch, handler, request):
     monkeypatch.setattr(
         "provisioner.mode_config.get_mode_config_manager", lambda: _ModeConfigManager()
     )
-    monkeypatch.setattr(
-        api.HandlerManager, "operator_capabilities_for", lambda *_args: {}
-    )
     await _run_apply_mode(provisioner, 4, "tachyon", "192.0.2.1", request)
     return port_manager
 
 
 PTP = ApplyModeRequest(mode="ptp", my_tower=32, remote_tower=18)
 AP = ApplyModeRequest(mode="ap", tower=32, direction="north")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("returns", [True, False])
+async def test_ptp_reboot_preserves_port_until_job_finishes(monkeypatch, returns):
+    manager = PortManager(num_ports=4)
+    manager._generate_port_configs()
+    monkeypatch.setattr(manager, "_ptp_links", {})
+    state = manager.port_states[4]
+    state.link_up = state.device_detected = True
+    state.device_type = "tachyon"
+    state.device_model = "TNA-303L-65"
+    state.device_ip = "192.0.2.1"
+    job_id = manager.begin_mode_job(4, "ptp", [])
+    handler = _Handler(requires_reboot=True)
+    observed = []
+
+    async def reboot():
+        await manager.handle_switch_port_event("ether4", link_up=False)
+        observed.append((state.mode_job["id"], state.device_ip))
+        return True
+
+    async def wait_for_reboot():
+        if not returns:
+            raise TimeoutError
+        await manager.handle_switch_port_event("ether4", link_up=True)
+        observed.append((state.mode_job["id"], state.device_ip))
+        return True
+
+    handler.reboot = reboot
+    handler.wait_for_reboot = wait_for_reboot
+    await _run(monkeypatch, handler, PTP, manager)
+
+    assert observed == [(job_id, "192.0.2.1")] * (2 if returns else 1)
+    assert state.mode_job is None
+    assert not state.expecting_reboot
+    assert state.device_detected
+    assert not state.waiting_for_boot
+    assert ("verify" in handler.calls) == returns
+    assert (state.device_mode == "ptp-a") == returns
+    await manager.handle_switch_port_event("ether4", link_up=False)
+    assert not state.device_detected
 
 
 @pytest.mark.asyncio

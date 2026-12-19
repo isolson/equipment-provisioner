@@ -248,7 +248,7 @@ class PortState:
     last_provisioned_mac: Optional[str] = None  # MAC of the last successfully provisioned device — cooldown is bypassed when a different MAC appears
     last_bootp_fired_at: Optional[float] = None  # Timestamp of last BOOTP-triggered Netinstall fire — gates short retry cooldown regardless of outcome
     last_bootp_fired_mac: Optional[str] = None  # MAC from the last BOOTP-triggered Netinstall fire
-    expecting_reboot: bool = False  # True during planned reboots (firmware updates)
+    expecting_reboot: bool = False
     provisioning_task: Optional[asyncio.Task] = None  # Reference to active provisioning task for cancellation
     link_down_grace_task: Optional[asyncio.Task] = None  # Delayed cancel task for link flaps during provisioning
 
@@ -276,6 +276,10 @@ class PortState:
     mode_job: Optional[Dict[str, Any]] = None
     # Seconds until auto-provisioning may run again for the same unit.
     reprovision_wait: int = 0
+
+    @property
+    def mode_reboot_pending(self) -> bool:
+        return self.mode_job is not None and self.expecting_reboot
 
 
 @dataclass
@@ -999,8 +1003,7 @@ class PortManager:
 
             state = self.port_states[port_num]
 
-            # Skip ports currently being provisioned
-            if state.provisioning:
+            if state.provisioning or state.mode_reboot_pending:
                 continue
 
             # Check if waiting for device boot
@@ -1080,7 +1083,9 @@ class PortManager:
                     state.ping_failures = 0
                     state.last_seen = time.time()
                 else:
-                    # Device didn't respond
+                    # The mode job may have started a reboot while the ping ran.
+                    if state.mode_reboot_pending:
+                        return
                     state.ping_failures += 1
                     if state.ping_failures >= self.PING_FAILURE_THRESHOLD:
                         logger.info(f"Port {port_num} device disconnected (no ping response)")
@@ -1779,11 +1784,7 @@ class PortManager:
             )
 
     def set_expecting_reboot(self, port_num: int, expecting: bool) -> None:
-        """Set whether a port is expecting a planned reboot (firmware update).
-
-        When True, link-down events during provisioning are ignored.
-        When False, link-down events during provisioning cancel the task.
-        """
+        """Protect a provisioning or mode job during a planned reboot."""
         if port_num in self.port_states:
             self.port_states[port_num].expecting_reboot = expecting
             logger.debug(f"Port {port_num} expecting_reboot={expecting}")
@@ -2360,7 +2361,9 @@ class PortManager:
 
         else:
             # Link went down - clear state unless we're in an expected reboot window.
-            if state.provisioning:
+            if state.mode_reboot_pending:
+                logger.debug(f"Ignoring link down on port {port_num} during mode reboot")
+            elif state.provisioning:
                 if state.expecting_reboot:
                     logger.debug(f"Ignoring link down on port {port_num} during expected reboot")
                 else:

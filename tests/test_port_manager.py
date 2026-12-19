@@ -959,3 +959,27 @@ async def test_simple_and_multiport_modes_probe_identical_ip_sequences():
     assert sequences["multi"] == expected
     assert sequences["simple"] == expected
     assert sequences["multi"] == sequences["simple"]
+
+
+@pytest.mark.asyncio
+async def test_mode_reboot_ignores_in_flight_ping_and_pauses_polling():
+    manager = PortManager(num_ports=1)
+    manager._generate_port_configs()
+    state = manager.port_states[1]
+    state.link_up = state.device_detected = True
+    state.device_ip = "192.0.2.1"
+    state.ping_failures = manager.PING_FAILURE_THRESHOLD - 1
+    job_id = manager.begin_mode_job(1, "ptp", [])
+
+    async def start_reboot_during_ping(*args):
+        manager.set_expecting_reboot(1, True)
+        return False
+
+    with patch.object(manager, "_ping_device", side_effect=start_reboot_during_ping) as ping:
+        await manager._check_all_ports_parallel()
+        await manager._check_all_ports_parallel()
+        ping.assert_awaited_once()
+
+    assert state.mode_job["id"] == job_id
+    assert state.device_detected
+    assert state.ping_failures == manager.PING_FAILURE_THRESHOLD - 1
