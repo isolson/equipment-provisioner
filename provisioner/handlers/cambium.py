@@ -163,13 +163,6 @@ class CambiumHandler(BaseHandler):
                     "wirelessInterfaceTDDRatio",
                     "wirelessInterfaceRateMaxMCS",
                     "prefferedAPTable",
-                    # AP-only sector settings. Traced to the ePMP 4600 field
-                    # AP reference (bench-evidence/cambium/ePMP_4600/5.10.4).
-                    # Only the AP workflow writes them; the SM baseline never.
-                    "wirelessStaIsolate",
-                    "networkLLDP",
-                    "networkLLDPMode",
-                    "wirelessInterfaceSyncSource",
                 )
             ]
             + [
@@ -365,7 +358,7 @@ class CambiumHandler(BaseHandler):
             "wirelessInterfaceTDDAntennaGain": str(effective_gain),
         })
 
-    #: Models whose AP profile traces to model-specific evidence. AP is
+    #: Models that require their own AP profile. AP is
     #: advertised for these exact models only, and each resolves its own
     #: ``AP/<dir>/`` profile (never the family-wide AP template). The
     #: qualification matrix still gates the offer on recorded transitions.
@@ -383,7 +376,7 @@ class CambiumHandler(BaseHandler):
     def qualified_post_provision_modes_for_model(
         cls, model: Optional[str] = None
     ) -> Tuple[str, ...]:
-        """Expose AP for evidence-backed models and PTP for certified families."""
+        """Expose AP for listed models and PTP for certified families."""
         modes = tuple(cls.qualified_post_provision_modes)
         from ..vendor_registry import config_family_for_model
 
