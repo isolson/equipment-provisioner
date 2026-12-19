@@ -1,12 +1,14 @@
 """Handler-driven wired mode inspection and application."""
 import asyncio
 import hashlib
+import os
 from typing import Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from ..equipment_registry import post_factory_login
 from ..fingerprint import DeviceFingerprint, DeviceType
 from ..handler_manager import HandlerManager
 from ..qualification import qualified_modes
@@ -34,7 +36,7 @@ def _port(request, port_number):
         raise HTTPException(400, "This device has no wired mode workflow")
     if status.get("provisioning") or status.get("mode_job"):
         raise HTTPException(409, "The port already has an active operation")
-    return provisioner, pm, status
+    return provisioner, pm, status, cls
 
 
 def _device_token(info, interface):
@@ -45,7 +47,7 @@ def _device_token(info, interface):
 
 
 async def _operate(request, port_number, change: Optional[NetworkModeRequest] = None):
-    provisioner, pm, status = _port(request, port_number)
+    provisioner, pm, status, handler_cls = _port(request, port_number)
     slot = pm.port_states[port_number]
     # Reserve before the first await. Detection/reprovision must not compete.
     slot.provisioning = True
@@ -87,7 +89,19 @@ async def _operate(request, port_number, change: Optional[NetworkModeRequest] = 
                 if not validate_options:
                     raise HTTPException(409, "Advanced management is unavailable for this device")
                 validate_options(change.advanced_options)
-            pm.begin_mode_job(port_number, change.mode, [{"key": "apply", "label": "Apply and verify wired mode"}])
+            business_mode = change.mode in getattr(handler_cls, "network_mode_factory_login_intake", ())
+            if business_mode and override and not (
+                os.getenv("FACTORY_LOGIN_OPS_URL")
+                and os.getenv("FACTORY_LOGIN_PROVISIONER_API_KEY")
+            ):
+                raise HTTPException(
+                    503,
+                    "Factory-login intake is not configured; wired mode was not changed",
+                )
+            steps = [{"key": "apply", "label": "Apply and verify wired mode"}]
+            if business_mode:
+                steps.append({"key": "factory_login", "label": "Store factory label login"})
+            pm.begin_mode_job(port_number, change.mode, steps)
             job_started = True
             pm.update_mode_job(port_number, "apply", "loading")
             state = await handler.apply_network_mode(change.mode)
@@ -102,13 +116,42 @@ async def _operate(request, port_number, change: Optional[NetworkModeRequest] = 
                 raise HTTPException(409, "The connected device changed during the operation")
             slot.device_ip = handler.ip
             pm.set_device_mode(port_number, state["mode"], {"mode": state["mode"], "verified": True})
+            pm.update_mode_job(port_number, "apply", True)
+            if business_mode:
+                if not override:
+                    pm.update_mode_job(port_number, "factory_login", True, "no operator login to store")
+                else:
+                    pm.update_mode_job(port_number, "factory_login", "loading")
+                    mac_first = getattr(info, "mac_first", None)
+                    mac_last = getattr(info, "mac_last", None)
+                    intake_result = await post_factory_login(
+                        os.getenv("FACTORY_LOGIN_OPS_URL"),
+                        os.getenv("FACTORY_LOGIN_PROVISIONER_API_KEY"),
+                        info.serial_number,
+                        change.mode,
+                        info.model,
+                        override.username,
+                        override.password,
+                        mac_first,
+                        mac_last,
+                    )
+                    intake_ok = intake_result in {"stored", "already stored"}
+                    pm.update_mode_job(
+                        port_number,
+                        "factory_login",
+                        intake_ok,
+                        intake_result,
+                    )
+                    if not intake_ok:
+                        success = False
+                        http_status = 503 if intake_result == "intake not configured" else 502
+                        raise HTTPException(http_status, "Factory-login intake failed")
             if status.get("needs_credentials"):
                 # This explicit login/role operation resolved the old login
                 # failure, but does not claim a full provisioning run passed.
                 slot.needs_credentials = False
                 slot.last_result = None
                 slot.last_error = None
-            pm.update_mode_job(port_number, "apply", True)
             success = True
         advanced_reader = getattr(handler, "network_mode_advanced_state", None)
         advanced_state = await advanced_reader() if advanced_reader else None

@@ -37,6 +37,8 @@ for the required files and access procedure.
 
 [Read this topic](HOST_SETUP--config-files-etc-vs-opt.md).
 
+Verified business router and switch mode jobs send an operator-supplied factory label login to Ops. Set `FACTORY_LOGIN_OPS_URL` to the Ops API base URL and `FACTORY_LOGIN_PROVISIONER_API_KEY` to the provisioner-only factory-login key in this file. The job reports `intake not configured` and stays incomplete when the key is missing.
+
 ## systemd capabilities
 
 [Read this topic](HOST_SETUP--systemd-capabilities.md).

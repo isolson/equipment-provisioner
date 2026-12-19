@@ -23,6 +23,7 @@ class MikrotikHandler(BaseHandler):
     supports_manual_netinstall = True
     manual_netinstall_label = "MikroTik recovery (Netinstall)"
     supports_network_modes = True
+    network_mode_factory_login_intake = ("router", "switch")
     network_mode_descriptions = {
         "router": "ether1 WAN; ether2/4/5 trunks; ether3/SFP Internal access. VLANs 10/20/40/70 with DHCP, NAT and isolation. Management: 192.168.10.1.",
         "switch": "ether1 uplink; ether2/4/5 trunks; ether3/SFP Internal access. VLANs 10/20/40/70; no routing or DHCP server. Management: 192.168.10.2.",
