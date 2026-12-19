@@ -39,9 +39,9 @@ This is a smaller, targeted update — it does not reconfigure VLANs or bridge s
 
 ## tsw202_business_switch.py
 
-Bench tool that applies the Treehouse business-switch profile to a Teltonika
-TSW202. It runs ahead of a real handler and is vendor-isolated: it uses no
-provisioner module, registry entry or template. The profile is the data file
+Bench runner for the Treehouse business-switch profile on a Teltonika
+TSW202. The opt-in provisioner handler uses this runner so bench and kiosk
+provisioning share the same request order and checks. The profile is the data file
 `scripts/tsw202_business_switch_profile.json`. Its authority is the Business
 Switch Standard (`architecture/48-business-switch.md` in
 treehouse-architecture). The file lists each TSW202 deviation from it.
@@ -79,6 +79,18 @@ change. The tool records the pin before login. Every HTTPS request checks the
 same pin. A mismatch during a run stops the tool; it does not accept a changed
 certificate automatically. --cert-sha256 can pin a fingerprint that the
 operator has verified out of band.
+
+The provisioner omits `--serial` because the unauthenticated status endpoint
+does not return it. First register the switch on the direct bench link with
+the dry run above. Before login, the runner must find exactly one serial
+for the peer certificate in the pin file. It checks the authenticated
+serial against that entry. Unknown and shared certificates stop the job.
+
+Both tracked service units exclude `CAP_SYS_ADMIN`. Keep kiosk provisioning
+disabled until the operator provides a runtime that can create network
+namespaces. Each run creates its own namespace and macvlan. The handler
+saves backups under `/var/lib/provisioner/bench-evidence/tsw202-backups/`
+because the services mount the home directories read-only.
 
 **What it does:**
 1. Creates a temporary network namespace with a macvlan on `--iface`

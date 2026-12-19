@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Bench tool: apply the business-switch profile to a Teltonika TSW202.
+"""Bench runner for the business-switch profile on a Teltonika TSW202.
 
-This is a bench tool ahead of a real handler. It is vendor-isolated: it
-touches no provisioner module, registry, or template. The profile data lives
-next to it in ``tsw202_business_switch_profile.json``.
+The provisioner handler uses this runner to keep the tested request order
+and checks. The profile data lives next to it in
+``tsw202_business_switch_profile.json``.
 
 The tool must run as root on the bench host. It reaches the switch through a
 temporary network namespace with a macvlan child of the provisioning VLAN
@@ -29,6 +29,7 @@ Example (unit 2, site placeholder):
 """
 
 import argparse
+from contextlib import contextmanager
 import http.client
 import hashlib
 import json
@@ -48,8 +49,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_PROFILE = os.path.join(HERE, "tsw202_business_switch_profile.json")
-NETNS = "tsw202bs"
-MACVLAN = "tsw202mv"
 DEFAULT_PIN_FILE = "/var/lib/provisioner/tsw202-pins.json"
 STAGES = ("backup", "firmware", "hardening", "vlans", "move", "readback")
 
@@ -200,20 +199,23 @@ def _run(cmd: List[str], check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
-def netns_up(iface: str, addresses: List[str]) -> None:
-    netns_down()
-    _run(["ip", "netns", "add", NETNS])
-    _run(["ip", "link", "add", MACVLAN, "link", iface, "type", "macvlan", "mode", "bridge"])
-    _run(["ip", "link", "set", MACVLAN, "netns", NETNS])
-    for addr in addresses:
-        _run(["ip", "netns", "exec", NETNS, "ip", "addr", "add", addr, "dev", MACVLAN])
-    _run(["ip", "netns", "exec", NETNS, "ip", "link", "set", MACVLAN, "up"])
-    _run(["ip", "netns", "exec", NETNS, "ip", "link", "set", "lo", "up"])
-    time.sleep(2)
-
-
-def netns_down() -> None:
-    _run(["ip", "netns", "del", NETNS], check=False)
+@contextmanager
+def switch_namespace(iface: str, addresses: List[str]):
+    namespace = "tsw202-" + uuid.uuid4().hex
+    link = "tsw" + secrets.token_hex(6)
+    _run(["ip", "netns", "add", namespace])
+    try:
+        _run(["ip", "link", "add", "link", iface, "name", link, "netns", namespace,
+              "type", "macvlan", "mode", "bridge"])
+        ip = ["ip", "-n", namespace]
+        for addr in addresses:
+            _run(ip + ["addr", "add", addr, "dev", link])
+        _run(ip + ["link", "set", link, "up"])
+        _run(ip + ["link", "set", "lo", "up"])
+        time.sleep(2)
+        yield namespace
+    finally:
+        _run(["ip", "netns", "del", namespace], check=False)
 
 
 # --------------------------------------------------------------------------
@@ -397,9 +399,22 @@ class Runner(object):
     def connect(self, quiet: bool = False) -> str:
         for host in (self.mgmt_ip, self.p["factory_address"]):
             try:
-                fingerprint = pin_peer(host, self.args.serial, self.args.pin_file,
-                                       self._allow_pin_update and self.args.trust_new_cert,
-                                       self.args.cert_sha256 if self._allow_pin_update else None)
+                if self.args.serial:
+                    fingerprint = pin_peer(host, self.args.serial, self.args.pin_file,
+                                           self._allow_pin_update and self.args.trust_new_cert,
+                                           self.args.cert_sha256 if self._allow_pin_update else None)
+                else:
+                    fingerprint = peer_fingerprint(host)
+                    expected = normalize_fingerprint(self.args.cert_sha256) if self.args.cert_sha256 else None
+                    if expected:
+                        if expected != fingerprint:
+                            raise CertificatePinError("TLS certificate does not match --cert-sha256")
+                    else:
+                        pins = _read_pins(self.args.pin_file)
+                        matches = [serial for serial, pin in pins.items() if pin == fingerprint]
+                        if len(matches) != 1 or not matches[0]:
+                            raise CertificatePinError("no unique approved TLS pin; refusing credentials")
+                        self.args.serial = matches[0]
             except CertificatePinError:
                 raise
             except (OSError, socket.timeout):
@@ -407,13 +422,21 @@ class Runner(object):
             info = probe(host, fingerprint)
             if info and info.get("device_model") == self.p["model"]:
                 observed_serial = info.get("serial") or (info.get("mnfinfo") or {}).get("serial")
-                if observed_serial and str(observed_serial) != self.args.serial:
+                if self.args.serial and observed_serial and str(observed_serial) != self.args.serial:
                     raise StepError("device serial does not match the requested TLS pin serial")
                 self.api = Api(host, self.user, self.password, fingerprint)
                 self.api.login()
                 serial = self.api.get("/api/system/device/status")["mnfinfo"]["serial"]
-                if str(serial) != self.args.serial:
+                serial = str(serial)
+                if self.args.serial and serial != self.args.serial:
                     raise StepError("authenticated device serial does not match the requested TLS pin serial")
+                if not self.args.serial:
+                    # Only an explicit --cert-sha256 can reach login without a serial.
+                    pins = _read_pins(self.args.pin_file)
+                    if serial in pins and pins[serial] != fingerprint:
+                        raise CertificatePinError("TLS certificate conflicts with the stored serial pin")
+                    pin_peer(host, serial, self.args.pin_file, expected_fingerprint=fingerprint)
+                    self.args.serial = serial
                 self._allow_pin_update = False
                 if not quiet:
                     log("reached %s at %s" % (info.get("device_model"), host))
@@ -990,7 +1013,7 @@ class Runner(object):
 def parse_args(argv: List[str]) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Apply the business-switch profile to a Teltonika TSW202 (bench tool).")
     ap.add_argument("--cred-file", required=True, help="root-only env file with TSW202_LABEL_USERNAME/TSW202_LABEL_PASSWORD")
-    ap.add_argument("--serial", required=True, help="expected device serial used to select its TLS certificate pin")
+    ap.add_argument("--serial", help="expected device serial used to select its TLS certificate pin")
     ap.add_argument("--unit", type=int, required=True, help="switch number at the site (1 -> 192.168.10.2)")
     ap.add_argument("--site", default="business", help="site name for the th.{site}.swNN hostname")
     ap.add_argument("--dry-run", action="store_true", help="read and plan only; no writes")
@@ -1023,12 +1046,9 @@ def main(argv: List[str]) -> int:
         log("run as root (the tool creates a temporary network namespace)")
         return 2
     addresses = [profile["factory_netns_address"], profile["management"]["netns_address"]]
-    netns_up(args.iface, addresses)
-    try:
-        cmd = ["ip", "netns", "exec", NETNS, sys.executable, os.path.abspath(__file__), "--inner"] + argv
+    with switch_namespace(args.iface, addresses) as namespace:
+        cmd = ["ip", "netns", "exec", namespace, sys.executable, os.path.abspath(__file__), "--inner"] + argv
         return subprocess.call(cmd)
-    finally:
-        netns_down()
 
 
 if __name__ == "__main__":
