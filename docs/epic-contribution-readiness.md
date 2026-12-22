@@ -1,6 +1,6 @@
 # Epic: Contribution Readiness (governance + hard-blocking conformance gates)
 
-> Status: Proposed · Owner: TBD · Sibling epic: `docs/epic-vendor-isolation-refactor.md` · Standards: `AGENTS.md`
+> Status: Proposed · Collaborators: TBD · Sibling epic: `docs/epic-vendor-isolation-refactor.md` · Standards: `AGENTS.md`
 
 ## Goal
 
