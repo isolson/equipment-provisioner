@@ -54,12 +54,12 @@ def profile_text(mode):
     return CLEANUP + (PROFILE_ROOT / ("business-%s.rsc" % mode)).read_text()
 
 
-async def ensure_source(handler):
+async def ensure_source(interface):
     """Use an interface-only /32; never install a route to the host's LAN."""
-    if not handler.interface:
+    if not interface:
         raise ValueError("A dedicated bench interface is required")
     proc = await asyncio.create_subprocess_exec(
-        "ip", "address", "replace", BENCH_SOURCE + "/32", "dev", handler.interface,
+        "ip", "address", "replace", BENCH_SOURCE + "/32", "dev", interface,
         "noprefixroute", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     await proc.communicate()
     if proc.returncode:
@@ -67,14 +67,10 @@ async def ensure_source(handler):
 
 
 async def connect(handler):
-    # A switch has no fixed address. Use the detected address, then the router.
-    await ensure_source(handler)
-    for ip in dict.fromkeys([handler.ip, ROUTER_IP]):
-        handler.ip = ip
-        handler._bind_ip_cache = None
-        if await handler.connect():
-            return True
-    return False
+    # A failed switch login must never redirect the operation to its router.
+    await ensure_source(handler.interface)
+    handler._bind_ip_cache = None
+    return await handler.connect()
 
 
 def check_expressions(mode):
@@ -184,7 +180,7 @@ async def _arp_mac(interface, ip, limit):
     return match.group(1).lower() if match else None
 
 
-async def find_switch(interface, macs):
+async def _switch_replies(interface, macs):
     """Find the addresses on the business LAN that answer ARP with one of macs.
 
     The switch gets its address by DHCP, so the executor sweeps the /24 on the
@@ -194,7 +190,46 @@ async def find_switch(interface, macs):
     hosts = [str(ip) for ip in MANAGEMENT_NETWORK.hosts() if str(ip) not in skip]
     limit = asyncio.Semaphore(64)
     replies = await asyncio.gather(*(_arp_mac(interface, ip, limit) for ip in hosts))
-    return [ip for ip, mac in zip(hosts, replies) if mac in macs]
+    return [(ip, mac) for ip, mac in zip(hosts, replies) if mac in macs]
+
+
+async def find_switch(interface, macs):
+    return [ip for ip, _ in await _switch_replies(interface, macs)]
+
+
+DISCOVERY_ROOT = Path("/var/lib/provisioner/business-switches")
+
+
+def _switch_file(interface):
+    return DISCOVERY_ROOT / (hashlib.sha256(interface.encode()).hexdigest() + ".json")
+
+
+def remember_switch(interface, macs):
+    """Keep only the last verified switch on this isolated interface."""
+    path = _switch_file(interface)
+    if not macs:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(sorted(macs)), encoding="utf-8")
+    temporary.replace(path)
+
+
+async def rediscover_switch(interface):
+    path = _switch_file(interface)
+    if not path.is_file():
+        return None
+    macs = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(macs, list) or not macs or not all(
+        isinstance(mac, str) and re.fullmatch(_MAC, mac) for mac in macs
+    ):
+        raise ValueError("Invalid switch discovery record")
+    await ensure_source(interface)
+    matches = await _switch_replies(interface, set(macs))
+    if len(matches) > 1:
+        raise ValueError("Multiple addresses match the saved switch")
+    return matches[0] if matches else None
 
 
 async def _candidates(handler, mode, macs):
@@ -205,7 +240,7 @@ async def _candidates(handler, mode, macs):
 
 async def apply(handler, mode):
     text=profile_text(mode)
-    await ensure_source(handler)
+    await ensure_source(handler.interface)
     info=await handler.get_info()
     serial=info.serial_number
     if not serial or info.model!='hEX S' or info.hardware_version!='arm' or info.firmware_version!='7.23.5':
@@ -255,6 +290,7 @@ async def apply(handler, mode):
                 pass
         else:
             raise RuntimeError('Business profile did not pass readback')
+        remember_switch(handler.interface, macs)
     finally:
         if handler._ssh:
             async with handler._ssh.start_sftp_client() as sftp:

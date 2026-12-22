@@ -1030,3 +1030,37 @@ def test_ports_config_disabled_defaults_empty():
 
     assert PortsConfig().disabled == []
     assert PortsConfig(disabled=[1]).disabled == [1]
+
+
+@pytest.mark.asyncio
+async def test_fresh_detection_prefers_saved_switch_over_router(monkeypatch, tmp_path):
+    from provisioner.handlers import mikrotik_business as business
+
+    monkeypatch.setattr(business, "DISCOVERY_ROOT", tmp_path)
+    monkeypatch.setattr(business, "ensure_source", AsyncMock())
+    mac = "aa:bb:cc:00:00:01"
+    manager = PortManager(num_ports=1)
+    manager._generate_port_configs()
+    interface = manager.ports[1].interface_name
+    business.remember_switch(interface, {mac})
+    assert await business.rediscover_switch("other") is None
+
+    for lease in ("192.168.10.37", "192.168.10.91"):
+        async def reply(dev, ip, limit):
+            assert dev == interface
+            return mac if ip == lease else "aa:bb:cc:00:00:02"
+
+        monkeypatch.setattr(business, "_arp_mac", reply)
+        manager = PortManager(num_ports=1)
+        manager._generate_port_configs()
+        manager._try_passive_detection = AsyncMock()
+        manager._ping_device = AsyncMock(return_value=True)
+        detected = AsyncMock()
+        manager.on_device_detected(detected)
+        await manager._detect_device_on_port(1)
+        detected.assert_awaited_once_with(1, "mikrotik", lease)
+        manager._ping_device.assert_not_awaited()
+        assert manager.port_states[1].device_mac == mac
+
+    business.remember_switch(interface, set())
+    assert await business.rediscover_switch(interface) is None

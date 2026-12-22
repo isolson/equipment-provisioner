@@ -41,6 +41,11 @@ class MikrotikHandler(BaseHandler):
             business = False
         return "192.168.88.11" if ip == "192.168.88.1" or business else None
 
+    @staticmethod
+    async def rediscover_device(interface: str):
+        from .mikrotik_business import rediscover_switch
+        return await rediscover_switch(interface)
+
     async def connect_network_mode(self) -> bool:
         from . import mikrotik_business
         return await mikrotik_business.connect(self)
@@ -145,6 +150,10 @@ class MikrotikHandler(BaseHandler):
         before = await self.network_mode_state()
         self._validate_network_mode_layout(before)
         if before.get("profile") == "business-v1" and before["mode"] == mode and all(before["checks"].values()):
+            macs = await mikrotik_business.device_macs(self) if mode == "switch" else set()
+            if mode == "switch" and not macs:
+                raise ValueError("Device MAC addresses could not be read")
+            mikrotik_business.remember_switch(self.interface, macs)
             return before
         return await mikrotik_business.apply(self, mode)
 

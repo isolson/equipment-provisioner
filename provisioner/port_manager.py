@@ -1225,6 +1225,25 @@ class PortManager:
         except Exception as e:
             logger.warning(f"Carrier-poll link update failed: {e}")
 
+    async def _detection_candidates(self, interface: str):
+        """Try verified leases before defaults that an upstream router may answer."""
+        from .handler_manager import HandlerManager
+
+        for device_type, handler in HandlerManager.HANDLER_MAP.items():
+            rediscover = getattr(handler, "rediscover_device", None)
+            if rediscover:
+                try:
+                    match = await rediscover(interface)
+                except (OSError, ValueError) as exc:
+                    logger.warning("Cannot rediscover device on %s: %s", interface, exc)
+                    raise
+                if match:
+                    ip, mac = match
+                    yield ip, [device_type.value], mac
+                    return
+        for ip, possible_types in DeviceLinkLocalIP.ALL:
+            yield ip, possible_types, None
+
     async def _detect_device_on_port(self, port_num: int) -> None:
         """Detect what device is connected to a port."""
         config = self.ports[port_num]
@@ -1249,10 +1268,8 @@ class PortManager:
         except Exception as e:
             logger.debug(f"Passive detection on port {port_num} failed: {e}")
 
-        # Try each known device IP
-        for device_ip, possible_types in DeviceLinkLocalIP.ALL:
-            ping_result = await self._ping_device(config.interface_name, device_ip)
-            if ping_result:
+        async for device_ip, possible_types, verified_mac in self._detection_candidates(config.interface_name):
+            if verified_mac or await self._ping_device(config.interface_name, device_ip):
                 logger.info(f"Device responding at {device_ip} on port {port_num}")
 
                 # Identify exact type by probing
@@ -1267,7 +1284,7 @@ class PortManager:
                     # During the post-success reboot grace, that flag belongs
                     # to the previous unit. A different MAC must clear the
                     # preserved run so a rapid bench swap can proceed.
-                    current_mac = await self._lookup_neighbor_mac(
+                    current_mac = verified_mac or await self._lookup_neighbor_mac(
                         config.interface_name,
                         device_ip,
                     )

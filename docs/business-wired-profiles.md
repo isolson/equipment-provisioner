@@ -102,6 +102,13 @@ port without a business router fails readback. Dynamic
 firewall counter rules survive cleanup; old static bridge VLAN rows are removed
 before rebuilding the profile. An import exit code alone never means success.
 
+After a verified switch apply, the provisioner saves the port MACs under
+`/var/lib/provisioner/business-switches/` for that bench interface. On restart
+or reconnect, it checks for a matching lease before trying fixed addresses.
+Reconnect the switch to the same bench interface. Each interface remembers
+one switch. A verified router apply clears that record. A failed switch login
+does not retry against the router.
+
 MikroTik SSH login, command, and config-import errors omit device replies and
 command text from reported failures. RouterOS can echo a password-bearing line
 when it rejects an import. Successful read-back output remains available to

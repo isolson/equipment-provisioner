@@ -48,9 +48,10 @@ async def test_qualified_layout_delegates_to_business_executor(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_correct_business_profile_is_read_only(monkeypatch):
+async def test_correct_business_profile_is_read_only(monkeypatch, tmp_path):
     from provisioner.handlers import mikrotik_business
     h = handler()
+    monkeypatch.setattr(mikrotik_business, "DISCOVERY_ROOT", tmp_path)
     before = state("router")
     before.update(profile="business-v1", checks={"physical_ports":True,"policy":True})
     h.network_mode_state = AsyncMock(return_value=before)
@@ -286,13 +287,27 @@ def _switch_handler(monkeypatch, serials, candidates):
 
 
 @pytest.mark.asyncio
-async def test_switch_apply_finds_new_lease_by_mac_and_serial(monkeypatch):
+async def test_switch_apply_finds_new_lease_by_mac_and_serial(monkeypatch, tmp_path):
     from provisioner.handlers import mikrotik_business
+    monkeypatch.setattr(mikrotik_business, "DISCOVERY_ROOT", tmp_path)
     h, connected, lookups = _switch_handler(monkeypatch, ["SERIAL-A", "SERIAL-A"], ["192.168.10.37"])
     state = await mikrotik_business.apply(h, "switch")
     assert lookups == [("test0", {"aa:bb:cc:00:00:01"})]
     assert connected == ["192.168.10.37"]
     assert state["management_ip"] == "192.168.10.37"
+    assert h.ip == "192.168.10.37"
+    assert mikrotik_business._switch_file("test0").is_file()
+
+
+@pytest.mark.asyncio
+async def test_switch_login_failure_does_not_target_router(monkeypatch):
+    from provisioner.handlers import mikrotik_business
+    monkeypatch.setattr(mikrotik_business, "ensure_source", AsyncMock())
+    h = handler()
+    h.ip = "192.168.10.37"
+    h.connect = AsyncMock(return_value=False)
+    assert not await h.connect_network_mode()
+    h.connect.assert_awaited_once()
     assert h.ip == "192.168.10.37"
 
 
@@ -356,3 +371,26 @@ def test_management_discovery_uses_existing_isolated_source(ip):
     assert MikrotikHandler.discovery_arp_source("169.254.1.1") is None
     assert MikrotikHandler.discovery_arp_source("192.168.10.254") is None
     assert MikrotikHandler.discovery_arp_source("not-an-address") is None
+
+
+@pytest.mark.asyncio
+async def test_switch_reapply_refreshes_discovery_without_import(monkeypatch, tmp_path):
+    from provisioner.handlers import mikrotik_business as business
+
+    monkeypatch.setattr(business, "DISCOVERY_ROOT", tmp_path)
+    h = handler()
+    before = state("switch")
+    before.update(profile="business-v1", checks={"physical_ports": True})
+    h.network_mode_state = AsyncMock(return_value=before)
+    h._run_command = AsyncMock(return_value="AA:BB:CC:00:00:01")
+    assert await h.apply_network_mode("switch") == before
+    h._run_command.assert_awaited_once()
+    monkeypatch.setattr(business, "ensure_source", AsyncMock())
+    replies = AsyncMock(return_value=[])
+    monkeypatch.setattr(business, "_switch_replies", replies)
+    assert await business.rediscover_switch("test0") is None
+    replies.assert_awaited_once_with("test0", {"aa:bb:cc:00:00:01"})
+    replies.return_value = [("192.168.10.37", "aa:bb:cc:00:00:01"),
+                            ("192.168.10.38", "aa:bb:cc:00:00:01")]
+    with pytest.raises(ValueError, match="Multiple addresses"):
+        await business.rediscover_switch("test0")
