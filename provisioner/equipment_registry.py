@@ -2,6 +2,7 @@
 
 import logging
 from typing import Optional
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -9,6 +10,14 @@ logger = logging.getLogger(__name__)
 
 
 FACTORY_LOGIN_PATH = "/internal/factory-logins"
+
+
+def is_https_intake_url(url: str) -> bool:
+    try:
+        base = urlsplit(url)
+        return base.scheme == "https" and bool(base.hostname)
+    except ValueError:
+        return False
 
 
 async def post_factory_login(
@@ -23,7 +32,7 @@ async def post_factory_login(
     mac_last: str | None = None,
 ) -> str:
     """Send a verified business-device login to the Ops intake once."""
-    if not url or not api_key:
+    if not url or not api_key or not is_https_intake_url(url):
         return "intake not configured"
 
     payload = {
@@ -45,6 +54,7 @@ async def post_factory_login(
                 url.rstrip("/") + FACTORY_LOGIN_PATH,
                 json=payload,
                 headers={"X-API-Key": api_key},
+                allow_redirects=False,
             ) as response:
                 if response.status == 201:
                     return "stored"

@@ -32,7 +32,7 @@ class FakeSession:
 
 @pytest.mark.parametrize(
     ("status", "expected"),
-    [(201, "stored"), (409, "already stored"), (503, "503")],
+    [(201, "stored"), (307, "307"), (409, "already stored"), (503, "503")],
 )
 async def test_post_factory_login_sends_only_intake_fields(monkeypatch, status, expected):
     calls = []
@@ -65,13 +65,23 @@ async def test_post_factory_login_sends_only_intake_fields(monkeypatch, status, 
                     "username": "label-user",
                     "password": "label-password",
                 },
+                "allow_redirects": False,
                 "headers": {"X-API-Key": "route-key"},
             },
         )
     ]
 
 
-async def test_post_factory_login_does_not_request_without_configuration(monkeypatch):
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        ("https://ops.example", None),
+        ("http://ops.example", "route-key"),
+        ("https:///missing-host", "route-key"),
+        ("https://[", "route-key"),
+    ],
+)
+async def test_post_factory_login_rejects_invalid_configuration(monkeypatch, url, key):
     monkeypatch.setattr(
         equipment_registry.aiohttp,
         "ClientSession",
@@ -79,8 +89,8 @@ async def test_post_factory_login_does_not_request_without_configuration(monkeyp
     )
 
     result = await equipment_registry.post_factory_login(
-        "https://ops.example",
-        None,
+        url,
+        key,
         "UNIT-1",
         "router",
         "hEX S",

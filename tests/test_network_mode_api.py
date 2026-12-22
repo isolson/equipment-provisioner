@@ -83,16 +83,23 @@ def test_factory_login_intake_modes_come_from_handler_hook(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "missing_setting",
-    ["FACTORY_LOGIN_OPS_URL", "FACTORY_LOGIN_PROVISIONER_API_KEY"],
+    ("setting", "value"),
+    [
+        ("FACTORY_LOGIN_OPS_URL", None),
+        ("FACTORY_LOGIN_PROVISIONER_API_KEY", None),
+        ("FACTORY_LOGIN_OPS_URL", "http://ops.example"),
+    ],
 )
-def test_factory_login_intake_preflight_stops_before_mode_change(monkeypatch, missing_setting):
+def test_factory_login_intake_preflight_stops_before_mode_change(monkeypatch, setting, value):
     from types import SimpleNamespace
 
     client, handler, state = setup_client(monkeypatch)
     monkeypatch.setenv("FACTORY_LOGIN_OPS_URL", "https://ops.example")
     monkeypatch.setenv("FACTORY_LOGIN_PROVISIONER_API_KEY", "route-key")
-    monkeypatch.delenv(missing_setting)
+    if value is None:
+        monkeypatch.delenv(setting)
+    else:
+        monkeypatch.setenv(setting, value)
     monkeypatch.setattr(
         network_modes,
         "get_credential_override",

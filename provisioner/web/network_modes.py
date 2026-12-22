@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from ..equipment_registry import post_factory_login
+from ..equipment_registry import is_https_intake_url, post_factory_login
 from ..fingerprint import DeviceFingerprint, DeviceType
 from ..handler_manager import HandlerManager
 from ..qualification import qualified_modes
@@ -90,9 +90,10 @@ async def _operate(request, port_number, change: Optional[NetworkModeRequest] = 
                     raise HTTPException(409, "Advanced management is unavailable for this device")
                 validate_options(change.advanced_options)
             business_mode = change.mode in getattr(handler_cls, "network_mode_factory_login_intake", ())
+            intake_url = os.getenv("FACTORY_LOGIN_OPS_URL")
+            intake_key = os.getenv("FACTORY_LOGIN_PROVISIONER_API_KEY")
             if business_mode and override and not (
-                os.getenv("FACTORY_LOGIN_OPS_URL")
-                and os.getenv("FACTORY_LOGIN_PROVISIONER_API_KEY")
+                intake_url and intake_key and is_https_intake_url(intake_url)
             ):
                 raise HTTPException(
                     503,
@@ -125,8 +126,8 @@ async def _operate(request, port_number, change: Optional[NetworkModeRequest] = 
                     mac_first = getattr(info, "mac_first", None)
                     mac_last = getattr(info, "mac_last", None)
                     intake_result = await post_factory_login(
-                        os.getenv("FACTORY_LOGIN_OPS_URL"),
-                        os.getenv("FACTORY_LOGIN_PROVISIONER_API_KEY"),
+                        intake_url,
+                        intake_key,
                         info.serial_number,
                         change.mode,
                         info.model,

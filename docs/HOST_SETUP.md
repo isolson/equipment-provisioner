@@ -87,7 +87,7 @@ Secret values live in `/etc/provisioner/provisioner.env` (root, `0600`), which t
 
 The file uses systemd syntax, not shell syntax. Do not `source` it with bash: an unquoted value can cause a syntax error, and bash prints the offending line (the secret) in the error. `scripts/update_switch_script.sh` reads the file with the systemd quoting and escape rules.
 
-Verified business router and switch mode jobs send an operator-supplied factory label login to Ops. Set `FACTORY_LOGIN_OPS_URL` to the Ops API base URL and `FACTORY_LOGIN_PROVISIONER_API_KEY` to the provisioner-only factory-login key in this file. The job reports `intake not configured` and stays incomplete when the key is missing.
+Verified business router and switch mode jobs send an operator-supplied factory label login to Ops. Set `FACTORY_LOGIN_OPS_URL` to the HTTPS base URL of the Ops API and `FACTORY_LOGIN_PROVISIONER_API_KEY` to the provisioner-only factory-login key in this file. Use the final URL. The provisioner does not follow redirects. If the URL lacks HTTPS or the key is missing, the provisioner stops before changing the wired mode.
 
 ## systemd capabilities
 
