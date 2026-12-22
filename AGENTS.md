@@ -12,7 +12,11 @@ Follow [octopus.md](https://github.com/isolson/agentic-processes/blob/master/doc
 
 - Collaborators work one epic together. No coordinator, Brain, or sub-workers; no agent directs another agent.
 - One sub-issue, one PR, one agent. Record your claim and file boundaries in the epic body before parallel edits.
-- Ask the operator with `~/repos/agentic-processes/scripts/ask-operator.sh "<question or step>"` (Signal).
+- For actions that need a human, ask the operator in Signal from a Paseo session. Keep the question to at most 350 characters. Replies go to `$PASEO_AGENT_ID`.
+
+  ```bash
+  (cd ~/repos/agentic-processes && rust/target/release/agentd ask --question "<question or requested action>")
+  ```
 - No agent memory—commit durable rules to the repo.
 
 ## Real-target lab boundary
@@ -39,7 +43,7 @@ Matches `AGENT_LOOP_REPO_RULES` in `dev-host/config/network-provisioner-loop.env
 
 ### Stop and ask the operator if
 
-- The issue needs real hardware, new bench evidence, a deploy, host access, or a change to a protected file above. Ask with `ask-operator.sh`. The operator tests on real hardware when possible.
+- The issue needs real hardware, new bench evidence, a deploy, host access, or a change to a protected file above. Use the Signal command above. The operator tests on real hardware when possible.
 
 State any required host config change in the PR.
 
