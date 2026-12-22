@@ -199,6 +199,26 @@ def _run(cmd: List[str], check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, check=check, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
 
+def configure_link(ip: List[str], link: str, addresses: List[str]) -> None:
+    for addr in addresses:
+        _run(ip + ["addr", "add", addr, "dev", link])
+    _run(ip + ["link", "set", link, "up"])
+    _run(ip + ["link", "set", "lo", "up"])
+    time.sleep(2)
+
+
+def prepare_private_link(link: str, addresses: List[str]) -> None:
+    """Wait for the kiosk to attach the macvlan before reading credentials."""
+    if {name for _, name in socket.if_nameindex()} != {"lo"}:
+        raise StepError("expected an empty private network namespace")
+    log("READY %d" % os.getpid())
+    if sys.stdin.readline() != "attached\n":
+        raise StepError("provisioning VLAN was not attached")
+    if {name for _, name in socket.if_nameindex()} != {"lo", link}:
+        raise StepError("unexpected interfaces in the private network namespace")
+    configure_link(["ip"], link, addresses)
+
+
 @contextmanager
 def switch_namespace(iface: str, addresses: List[str]):
     namespace = "tsw202-" + uuid.uuid4().hex
@@ -207,12 +227,7 @@ def switch_namespace(iface: str, addresses: List[str]):
     try:
         _run(["ip", "link", "add", "link", iface, "name", link, "netns", namespace,
               "type", "macvlan", "mode", "bridge"])
-        ip = ["ip", "-n", namespace]
-        for addr in addresses:
-            _run(ip + ["addr", "add", addr, "dev", link])
-        _run(ip + ["link", "set", link, "up"])
-        _run(ip + ["link", "set", "lo", "up"])
-        time.sleep(2)
+        configure_link(["ip", "-n", namespace], link, addresses)
         yield namespace
     finally:
         _run(["ip", "netns", "del", namespace], check=False)
@@ -1026,6 +1041,7 @@ def parse_args(argv: List[str]) -> argparse.Namespace:
     ap.add_argument("--backup-dir", default="/root/tsw202-backups")
     ap.add_argument("--stop-after", choices=STAGES[:-1], default=None)
     ap.add_argument("--inner", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--private-link", help=argparse.SUPPRESS)
     return ap.parse_args(argv)
 
 
@@ -1036,8 +1052,11 @@ def main(argv: List[str]) -> int:
     if args.unit < 1 or args.unit > 8:
         log("unit must be 1-8 (management .2-.9)")
         return 2
-    if args.inner:
+    addresses = [profile["factory_netns_address"], profile["management"]["netns_address"]]
+    if args.inner or args.private_link:
         try:
+            if args.private_link:
+                prepare_private_link(args.private_link, addresses)
             return Runner(args, profile).run()
         except StepError as exc:
             log("STOPPED: %s" % exc)
@@ -1045,7 +1064,6 @@ def main(argv: List[str]) -> int:
     if os.geteuid() != 0:
         log("run as root (the tool creates a temporary network namespace)")
         return 2
-    addresses = [profile["factory_netns_address"], profile["management"]["netns_address"]]
     with switch_namespace(args.iface, addresses) as namespace:
         cmd = ["ip", "netns", "exec", namespace, sys.executable, os.path.abspath(__file__), "--inner"] + argv
         return subprocess.call(cmd)

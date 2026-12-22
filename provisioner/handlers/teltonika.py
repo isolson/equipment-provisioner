@@ -8,6 +8,8 @@ bench-evidence/teltonika/TSW202/TSW2_R_00.01.10.4/capture-summary.md.
 import asyncio
 import os
 import re
+import secrets
+import select
 import shlex
 import stat
 import subprocess
@@ -27,14 +29,74 @@ FIRMWARE = {
     "md5": "b2a4da07cb055ed198434d3e60c62fef",
 }
 READBACK_CHECK_COUNT = 22
-CAP_SYS_ADMIN = 21
 
 
-def _can_create_namespace() -> bool:
-    for line in Path("/proc/self/status").read_text().splitlines():
-        if line.startswith("CapEff:"):
-            return bool(int(line.split()[1], 16) & (1 << CAP_SYS_ADMIN))
-    return False
+def _run_isolated(command: list[str], interface: str) -> subprocess.CompletedProcess:
+    """Let systemd create the namespace. Attach only the selected VLAN."""
+    link = "tsw" + secrets.token_hex(6)
+    launch = [
+        "systemd-run",
+        "--system",
+        "--quiet",
+        "--pipe",
+        "--wait",
+        "--collect",
+        "--no-ask-password",
+        "--expand-environment=no",
+        "--property=PrivateNetwork=yes",
+        "--property=CapabilityBoundingSet=CAP_NET_ADMIN",
+        "--property=NoNewPrivileges=yes",
+        "--property=ProtectHome=read-only",
+        "--property=RuntimeMaxSec=1740",
+        "--property=TimeoutStopSec=5",
+        "--",
+        *command,
+        "--private-link",
+        link,
+    ]
+    with subprocess.Popen(
+        launch,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    ) as job:
+        # systemd-run is the client. Only the runner PID identifies the new namespace.
+        if not select.select([job.stdout], [], [], 30)[0]:
+            job.kill()
+            raise RuntimeError("TSW202 isolated runner did not start within 30 seconds")
+        ready = re.fullmatch(r"READY ([1-9][0-9]*)", job.stdout.readline().strip())
+        if not ready:
+            raise RuntimeError("TSW202 could not start the isolated systemd runner")
+        namespace = f"/proc/{ready.group(1)}/ns/net"
+        if os.path.samefile(namespace, "/proc/self/ns/net"):
+            raise RuntimeError("TSW202 runner has no private network namespace")
+        subprocess.run(
+            [
+                "ip",
+                "link",
+                "add",
+                "link",
+                interface,
+                "name",
+                link,
+                "netns",
+                namespace,
+                "type",
+                "macvlan",
+                "mode",
+                "bridge",
+            ],
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        try:
+            output, _ = job.communicate(input="attached\n", timeout=1800)
+        except subprocess.TimeoutExpired:
+            job.kill()
+            raise
+        return subprocess.CompletedProcess(launch, job.returncode, output)
 
 
 class TeltonikaHandler(BaseHandler):
@@ -160,9 +222,6 @@ class TeltonikaHandler(BaseHandler):
         if "\n" in username or "\n" in password:
             raise RuntimeError("TSW202 credentials cannot contain newlines")
 
-        if not _can_create_namespace():
-            raise RuntimeError("TSW202 requires CAP_SYS_ADMIN to create a network namespace")
-
         CREDENTIAL_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory_stat = CREDENTIAL_DIR.stat()
         if (
@@ -198,14 +257,7 @@ class TeltonikaHandler(BaseHandler):
             ]
             for attempt in (1, 2):
                 try:
-                    completed = subprocess.run(
-                        command,
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.STDOUT,
-                        text=True,
-                        check=False,
-                        timeout=1800,
-                    )
+                    completed = _run_isolated(command, self.interface)
                     output = completed.stdout or ""
                 except subprocess.TimeoutExpired as exc:
                     output = exc.stdout or ""
@@ -214,9 +266,11 @@ class TeltonikaHandler(BaseHandler):
                     if attempt == 1 and self._is_connection_drop(output):
                         continue
                     return output + "\nRUNNER TIMEOUT"
-                if completed.returncode == 0 or not self._is_connection_drop(output):
+                if completed.returncode == 0:
                     return output
-            return output
+                if attempt == 1 and self._is_connection_drop(output):
+                    continue
+                return output + "\nRUNNER FAILED"
         finally:
             try:
                 os.unlink(credential_path)

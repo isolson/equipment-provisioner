@@ -186,11 +186,19 @@ the dry run above. Before login, the runner must find exactly one serial
 for the peer certificate in the pin file. It checks the authenticated
 serial against that entry. Unknown and shared certificates stop the job.
 
-Both tracked service units exclude `CAP_SYS_ADMIN`. Keep kiosk provisioning
-disabled until the operator provides a runtime that can create network
-namespaces. Each run creates its own namespace and macvlan. The handler
-saves backups under `/var/lib/provisioner/bench-evidence/tsw202-backups/`
-because the services mount the home directories read-only.
+On the Debian 13 kiosk, both services use `systemd-run` to start each job
+with `PrivateNetwork=yes`. The service checks that the runner has a separate
+network namespace, then uses its existing `CAP_NET_ADMIN` to attach a macvlan
+on the selected port. The runner checks that only loopback and that macvlan
+are present before it sets addresses or reads credentials. If setup fails,
+the job stops. There is no fallback to the host network.
+
+The kiosk runner has only `CAP_NET_ADMIN`. Neither service needs
+`CAP_SYS_ADMIN` or a unit change. Systemd removes the private network when
+the job exits and limits the run to 29 minutes. Kiosk backups go under
+`/var/lib/provisioner/bench-evidence/tsw202-backups/` because the home
+directories are read-only. The standalone root command above still uses
+`ip netns`.
 
 **What it does:**
 1. Creates a temporary network namespace with a macvlan on `--iface`

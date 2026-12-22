@@ -2,9 +2,11 @@
 
 import asyncio
 import importlib.util
+import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -14,6 +16,7 @@ from provisioner.handlers.teltonika import (
     FIRMWARE,
     READBACK_CHECK_COUNT,
     TeltonikaHandler,
+    _run_isolated,
 )
 
 
@@ -120,7 +123,6 @@ def test_handler_runs_tool_in_subprocess_retries_drop_and_removes_credentials(
     handler = TeltonikaHandler(
         "192.168.1.2", {"username": "admin", "password": "test-only"}, "eth0.1991"
     )
-    monkeypatch.setattr("provisioner.handlers.teltonika._can_create_namespace", lambda: True)
     credential_dir = tmp_path / "run"
     credential_dir.mkdir(mode=0o700)
     monkeypatch.setattr("provisioner.handlers.teltonika.CREDENTIAL_DIR", credential_dir)
@@ -133,7 +135,8 @@ def test_handler_runs_tool_in_subprocess_retries_drop_and_removes_credentials(
         returncode = 0
         stdout = output
 
-    def fake_run(command, **kwargs):
+    def fake_run(command, interface):
+        assert interface == "eth0.1991"
         calls.append(command)
         assert "--serial" not in command
         assert "--pin-file" not in command
@@ -148,7 +151,7 @@ def test_handler_runs_tool_in_subprocess_retries_drop_and_removes_credentials(
             return SimpleNamespace(returncode=1, stdout="RemoteDisconnected")
         return Completed()
 
-    monkeypatch.setattr("provisioner.handlers.teltonika.subprocess.run", fake_run)
+    monkeypatch.setattr("provisioner.handlers.teltonika._run_isolated", fake_run)
     result = handler._run_profile("lakeview", 2, "admin", "test-only", "/var/tmp/tsw202")
 
     assert len(calls) == 2
@@ -167,11 +170,113 @@ def _passing_readback_output():
     return "\n".join(sections)
 
 
-def test_service_without_sys_admin_stops_before_creating_credentials(monkeypatch):
-    monkeypatch.setattr(Path, "read_text", lambda self: "CapEff: 0000000000003000")
-    handler = TeltonikaHandler("192.168.1.2", {}, "eth0.1991")
-    with pytest.raises(RuntimeError, match="CAP_SYS_ADMIN"):
-        handler._run_profile("lakeview", 2, "admin", "test-only", "/var/tmp/tsw202")
+@pytest.fixture
+def kiosk_process(monkeypatch):
+    monkeypatch.setattr("select.select", lambda readers, *_: (readers, [], []))
+    popen = MagicMock()
+    job = popen.return_value.__enter__.return_value
+    monkeypatch.setattr("subprocess.Popen", popen)
+    return popen, job
+
+
+def test_kiosk_attaches_vlan_to_systemd_runner_before_start(monkeypatch, kiosk_process):
+    popen, job = kiosk_process
+    job.stdout = io.StringIO("READY 321\n")
+    job.returncode = 0
+    job.communicate.return_value = (_passing_readback_output(), None)
+    samefile = MagicMock(return_value=False)
+    monkeypatch.setattr("os.path.samefile", samefile)
+
+    def attach(command, **kwargs):
+        job.communicate.assert_not_called()
+        launch = popen.call_args.args[0]
+        assert launch[0] == "systemd-run"
+        assert "--property=PrivateNetwork=yes" in launch
+        assert "--property=CapabilityBoundingSet=CAP_NET_ADMIN" in launch
+        assert "--collect" in launch
+        link = launch[launch.index("--private-link") + 1]
+        assert command == [
+            "ip",
+            "link",
+            "add",
+            "link",
+            "eth0.1991",
+            "name",
+            link,
+            "netns",
+            "/proc/321/ns/net",
+            "type",
+            "macvlan",
+            "mode",
+            "bridge",
+        ]
+        assert kwargs["check"]
+
+    monkeypatch.setattr("subprocess.run", attach)
+    result = _run_isolated(["python", "runner"], "eth0.1991")
+    samefile.assert_called_once_with("/proc/321/ns/net", "/proc/self/ns/net")
+    job.communicate.assert_called_once_with(input="attached\n", timeout=1800)
+    assert TeltonikaHandler._readbacks_passed(result.stdout)
+
+
+@pytest.mark.parametrize("ready", ["", "READY 321\n"])
+def test_kiosk_refuses_missing_or_shared_namespace(monkeypatch, ready, kiosk_process):
+    _, job = kiosk_process
+    job.stdout = io.StringIO(ready)
+    monkeypatch.setattr("os.path.samefile", lambda *_: True)
+    monkeypatch.setattr("subprocess.run", lambda *_a, **_kw: pytest.fail("must not attach"))
+    with pytest.raises(RuntimeError, match="TSW202"):
+        _run_isolated(["python", "runner"], "eth0.1991")
+    job.communicate.assert_not_called()
+
+
+def test_kiosk_bounds_runner_startup(monkeypatch, kiosk_process):
+    _, job = kiosk_process
+    monkeypatch.setattr("select.select", lambda *_: ([], [], []))
+    with pytest.raises(RuntimeError, match="did not start"):
+        _run_isolated(["python", "runner"], "eth0.1991")
+    job.kill.assert_called_once()
+    job.communicate.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "ack, links, success",
+    [
+        ("", ["lo"], False),
+        ("attached\n", ["lo", "wrong"], False),
+        ("attached\n", ["lo", "tsw1", "other"], False),
+        ("attached\n", ["lo", "tsw1"], True),
+    ],
+)
+def test_private_runner_checks_link_before_credentials(monkeypatch, ack, links, success):
+    runner = _load_runner()
+    interfaces = iter([["lo"], links])
+    monkeypatch.setattr(runner.socket, "if_nameindex", lambda: list(enumerate(next(interfaces))))
+    monkeypatch.setattr(runner.sys, "stdin", io.StringIO(ack))
+    commands = []
+    monkeypatch.setattr(runner, "_run", commands.append)
+    monkeypatch.setattr(runner.time, "sleep", lambda _: None)
+
+    def read_credentials(_):
+        assert success
+        assert commands[-2:] == [
+            ["ip", "link", "set", "tsw1", "up"],
+            ["ip", "link", "set", "lo", "up"],
+        ]
+        return {"TSW202_LABEL_PASSWORD": "test-only"}
+
+    monkeypatch.setattr(runner, "load_env", read_credentials)
+    monkeypatch.setattr(runner.Runner, "run", lambda self: 0)
+    result = runner.main(["--unit", "2", "--cred-file", "unused", "--private-link", "tsw1"])
+    if success:
+        assert result == 0
+        with open(runner.DEFAULT_PROFILE) as profile_file:
+            profile = json.load(profile_file)
+        addresses = [profile["factory_netns_address"], profile["management"]["netns_address"]]
+        assert commands[:2] == [["ip", "addr", "add", addr, "dev", "tsw1"] for addr in addresses]
+    else:
+        assert result == 1
+        assert not commands
 
 
 def test_overlapping_runners_remove_only_their_own_namespace(monkeypatch):
