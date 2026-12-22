@@ -36,7 +36,7 @@ Matches `AGENT_LOOP_REPO_RULES` in `dev-host/config/network-provisioner-loop.env
 
 - Do not run `scripts/deploy.sh`; deploys and real-hardware tests are operator work.
 - Loop runs never SSH. An interactive collaborator may SSH to the provisioner host only when the operator asks in that session; read current state before and after each change.
-- Only the collaborator that opened the PR merges it, after clean review and green CI; other agents never merge. Never cancel a CI run. A merge never approves a deploy or release.
+- Only the operator merges PRs after clean review and green CI. Agents never merge. Never cancel a CI run. A merge never approves a deploy or release.
 - Never echo, log, commit, or pass as CLI args any secret: device passwords, `MIKROTIK_ZTP_API_KEY`, bootstrap password or onboarding passphrase, RADIUS secrets, keys, tokens, or PSKs. Inject via environment or stdin; extract only the needed credential response field and confirm presence by length or mask.
 - Store shared or fetched secrets only in gitignored `.context/*.env` (mode `600`), never in transcripts. On leak, scrub reachable artifacts (task outputs, `/tmp`, history) and report what leaked and where without repeating the value. Never rotate fleet-wide MikroTik bootstrap or onboarding secrets.
 - Never put a secret or device default in a template; never write a device default. Never take a config value from chat, a screenshot, or a single field export, or guess a device API endpoint. Every template or handler value must trace to a committed, redacted `bench-evidence/` fixture. Keep raw HAR files and device backups out of git; secure host location: `/var/lib/provisioner/bench-evidence/`.
