@@ -338,7 +338,7 @@ async def accept_credentials(handler, release_result, *, previous_credentials: O
     a fresh ``localadmin`` login works, then disables the previous login and
     verifies it fails. Fail-safe: the previous login is only disabled after the
     new one is proven, so a failure never strands the device without a working
-    login. Nothing is persisted; the password stays in memory for this call.
+    login. Nothing is persisted; the handler keeps the verified login in memory.
     """
     cleanup_bench_secret_store()
     new_password = release_result.password
@@ -358,6 +358,10 @@ async def accept_credentials(handler, release_result, *, previous_credentials: O
     if new_login != "accepted":
         raise RuntimeError("localadmin login was not verified; previous login left intact")
 
+    # The previous login may stop working even if retirement verification fails.
+    handler.credentials = {"username": "localadmin", "password": new_password}
+    handler._credentials_confirmed = True
+
     previous = previous_credentials or {}
     previous_user = previous.get("username")
     previous_disabled = False
@@ -372,7 +376,4 @@ async def accept_credentials(handler, release_result, *, previous_credentials: O
             raise RuntimeError("Previous login still accepted after replacement")
         previous_disabled = True
 
-    # Subsequent operations and disconnect use the accepted login.
-    handler.credentials = {"username": "localadmin", "password": new_password}
-    handler._credentials_confirmed = True
     return {"local_login_verified": True, "previous_login_disabled": previous_disabled}

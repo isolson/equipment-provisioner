@@ -86,7 +86,7 @@ async def _operate(request, port_number, change: Optional[NetworkModeRequest] = 
                 validate_options = getattr(handler, "validate_network_mode_advanced", None)
                 if not validate_options:
                     raise HTTPException(409, "Advanced management is unavailable for this device")
-                validate_options(change.advanced_options)
+                await validate_options(change.advanced_options)
             pm.begin_mode_job(port_number, change.mode, [{"key": "apply", "label": "Apply and verify wired mode"}])
             job_started = True
             pm.update_mode_job(port_number, "apply", "loading")

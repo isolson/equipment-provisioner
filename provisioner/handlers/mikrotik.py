@@ -155,18 +155,24 @@ class MikrotikHandler(BaseHandler):
         options.append({"key": "prepare_wireguard", "label": "Prepare on-device management access", "checked": False, "description": "Generates the disabled wg-management key on the device and shows only its public half. No private key is read or stored; the interface stays disabled until a concentrator peer is configured."})
         return {"options": options, "status": state["wireguard_status"], "public_key": state["wireguard_public_key"]}
 
-    @staticmethod
-    def validate_network_mode_advanced(options):
+    async def validate_network_mode_advanced(self, options):
+        from . import mikrotik_business
+
         if set(options) - {"romon_enabled", "prepare_wireguard"}:
             raise ValueError("Unknown advanced management option")
         if options.get("romon_enabled"):
-            # Reject before any device write: no per-device secret source exists.
-            raise ValueError("Enabling RoMON requires a per-device secret from the management contract")
+            state = await mikrotik_business.advanced_state(self)
+            if not state["romon_enabled"]:
+                raise ValueError("Enabling RoMON requires a per-device secret from the management contract")
 
     async def apply_network_mode_advanced(self, options):
         from . import mikrotik_business
-        self.validate_network_mode_advanced(options)
-        return await mikrotik_business.apply_advanced(self, options.get("romon_enabled"), options.get("prepare_wireguard", False))
+        await self.validate_network_mode_advanced(options)
+        # A checked box keeps the existing RoMON settings and secret.
+        romon = False if options.get("romon_enabled") is False else None
+        return await mikrotik_business.apply_advanced(
+            self, romon, options.get("prepare_wireguard", False)
+        )
 
     async def accept_business_credentials(
         self,

@@ -323,7 +323,8 @@ async def test_accept_credentials_needs_confirmed_old_login_rejection(monkeypatc
         await mikrotik_business.accept_credentials(
             h, ReleaseResult(password="pw", seed_id="s", secret_version="1"),
             previous_credentials={"username": "admin", "password": "label-pw"})
-    assert h.credentials.get("username") != "localadmin"
+    assert h.credentials == {"username": "localadmin", "password": "pw"}
+    assert h._credentials_confirmed is True
 
 
 @pytest.mark.asyncio
@@ -401,6 +402,22 @@ async def test_advanced_ui_offers_romon_only_to_disable(monkeypatch, romon_on):
     state = await handler().network_mode_advanced_state()
     keys = [o["key"] for o in state["options"]]
     assert ("romon_enabled" in keys) is romon_on
-    MikrotikHandler.validate_network_mode_advanced({"romon_enabled": False})
-    with pytest.raises(ValueError):
-        MikrotikHandler.validate_network_mode_advanced({"romon_enabled": True})
+    await handler().validate_network_mode_advanced({"romon_enabled": False})
+    if not romon_on:
+        with pytest.raises(ValueError, match="per-device secret"):
+            await handler().validate_network_mode_advanced({"romon_enabled": True})
+
+
+@pytest.mark.asyncio
+async def test_wireguard_prepare_preserves_checked_romon(monkeypatch):
+    public = "A" * 43 + "="
+    h = _advanced_handler(monkeypatch, romon_readback=True, wg_public=public)
+    h._run_command = AsyncMock(side_effect=["0", "", public])
+    result = await h.apply_network_mode_advanced(
+        {"romon_enabled": True, "prepare_wireguard": True}
+    )
+    assert result["romon_enabled"] is True
+    commands = [call.args[0] for call in h._run_command.await_args_list]
+    assert any("wireguard add" in cmd for cmd in commands)
+    assert all("romon" not in cmd for cmd in commands)
+    h._ssh.run.assert_not_awaited()
