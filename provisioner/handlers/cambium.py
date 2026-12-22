@@ -3659,7 +3659,9 @@ class CambiumHandler(BaseHandler):
                 if ready:
                     logger.info(f"{self.ip} is login-ready after {elapsed}s")
                     return True
-                elif status == "upgrade_in_progress":
+                # HTTPS may start after the first HTTP response during reboot.
+                await self._check_web_server()
+                if status == "upgrade_in_progress":
                     logger.info(f"{self.ip} upgrade in progress post-reboot ({elapsed}s elapsed)...")
                     await asyncio.sleep(15)
                     continue

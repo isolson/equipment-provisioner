@@ -94,3 +94,35 @@ async def test_wait_for_reboot_after_http_to_https_upgrade(monkeypatch):
 
     assert await h.wait_for_reboot(timeout=5) is True
     assert h._base_url == f"https://{IP}"
+
+
+async def test_wait_for_reboot_when_https_starts_late(monkeypatch):
+    h = _handler(f"http://{IP}")
+    login_urls = []
+
+    async def probe(url):
+        return url.startswith("http://") or len(login_urls) >= 2
+
+    async def curl(args, url, form_data=None):
+        login_urls.append(url)
+        body = b'{"msg":"auth_failed","success":0}' if url.startswith("https://") else b""
+        return SimpleNamespace(returncode=0), body, b""
+
+    async def ping():
+        return True
+
+    async def no_sleep(_seconds):
+        assert len(login_urls) < 3, "Login retries did not switch to HTTPS"
+
+    monkeypatch.setattr(h, "_ping_device", ping)
+    monkeypatch.setattr(h, "_probe_http_status", probe)
+    monkeypatch.setattr(h, "_run_curl_with_stdin_config", curl)
+    monkeypatch.setattr(asyncio, "sleep", no_sleep)
+
+    assert await h.wait_for_reboot(timeout=5) is True
+    assert login_urls == [
+        f"http://{IP}/cgi-bin/luci",
+        f"http://{IP}/cgi-bin/luci",
+        f"https://{IP}/cgi-bin/luci",
+    ]
+    assert h._base_url == f"https://{IP}"
