@@ -47,14 +47,15 @@ Collect the source material before you build a configuration asset.
 - Capture a `.har` file during login, download, upload, apply, polling, reboot, and readback.
 - Record the export format, firmware version, model, and capture date.
 
-Store raw HAR files and source exports under `/var/lib/provisioner/audit/` on
-the bench host. Keep this directory outside the Git checkout and web-served
-directories. Set directory mode `0700` and file mode `0600`.
+Store raw HAR files and source exports under `/var/lib/provisioner/bench-evidence/`
+on the bench host (matching [Bench Evidence SOP](BENCH_EVIDENCE.md)). Keep this
+directory outside the Git checkout and web-served directories. Set directory
+mode `0700` and file mode `0600`.
 
-Use the service account as the owner of the audit directory. Keep raw files
-only for the audit. Create a sanitized trace for the pull request. Delete raw
-files after the pull request closes unless an owner records a reason and an
-expiry date.
+Keep the directory root-owned on the bench host. Create a redacted capture
+summary and structure fixtures for the pull request (see
+[Evidence Capture Runbook](EVIDENCE_RUNBOOK.md)). Retain or prune raw captures
+only per the bench evidence retention rules in `docs/BENCH_EVIDENCE.md`.
 
 CAUTION: Do not attach raw HAR files or exports to issues or pull requests. They
 can contain cookies, credentials, tokens, configuration bodies, and secrets.

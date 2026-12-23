@@ -2,7 +2,7 @@
 
 **Connect a device. The provisioner configures it automatically.**
 
-The provisioner detects devices, applies configuration, and updates firmware. It supports Cambium, MikroTik, Tachyon, Tarana, and Ubiquiti devices. It can provision up to six devices at the same time.
+The provisioner detects devices, applies configuration, and updates firmware. It supports Cambium, MikroTik, Tachyon, Tarana, and Ubiquiti devices (plus passive detection for Evolution Digital devices). It can provision up to six devices at the same time.
 
 ## Provisioning North Star
 
@@ -236,11 +236,10 @@ again for an SM restore. The device can reboot during the config import.
 | Force 4600 | ✓ | ✓ | AP only |
 
 **What gets configured:**
-- Management IP: `192.168.88.10` (static, VLAN 1990)
-- Admin password from your config
-- SNMP community string
-- Hostname based on mode (e.g., `tw05-sm-abc123`, `tw05-tw12-a`)
-- Firmware upgraded to latest stable version
+- Management network: DHCP on configured management VLAN (VLAN 12 in the standard SM baseline)
+- Admin password, installer account, WPA2 key, and SNMP communities from host credentials
+- Model-appropriate channel scan mask and device name
+- Firmware upgraded to the target version (dual-bank)
 
 ### Tarana
 
@@ -249,9 +248,8 @@ again for an SM restore. The device can reboot during the config import.
 | G1 (BN, RN) | ✓ | ✓ | Auto-detected |
 
 **What gets configured:**
-- Management IP: `192.168.88.10`
-- Admin password
-- Firmware upgraded if needed
+- Operator ID via gNMI (when configured)
+- Firmware upgraded if needed (dual-bank)
 
 ### Tachyon
 
@@ -261,10 +259,10 @@ again for an SM restore. The device can reboot during the config import.
 | TNA-305X, TNA-305A, TNS-100 | - | - | Out of scope |
 
 **What gets configured:**
-- Management IP: `192.168.88.10`
-- Admin credentials
-- Mode-specific hostnames and SSIDs
-- Firmware upgraded to your target version
+- Management network: DHCP on configured management VLAN (VLAN 12 in the 1.15 SM baseline)
+- Root password, station profile passphrases, and SNMP community from host credentials
+- Mode-specific hostnames and SSIDs (when elevated to AP or PTP)
+- Firmware upgraded to your target version (dual-bank)
 
 ---
 
@@ -278,59 +276,57 @@ The service reads runtime configuration from `/etc/provisioner/config.yaml`. It 
 
 ### `config.yaml`
 
-Main configuration file:
+Minimal runtime configuration example (see the full commented template in [`config.yaml`](config.yaml); keep `/etc/provisioner/config.yaml` root-owned, mode `0600`):
 
 ```yaml
-management:
-  ip: 192.168.88.10        # Host IP on management VLAN
-  netmask: 255.255.255.0
-  vlan: 1990               # Management VLAN ID
-  switch_ip: 192.168.88.1  # MikroTik switch IP
+network:
+  interface: eth0            # Trunk interface to the switch (for example eth0 or enp3s0)
+  mode: vlan                 # "vlan" for multi-port switch, "simple" for single-port host
+  management:
+    enabled: true
+    ip: 192.168.88.10        # Host IP on management VLAN 1990 (switch-to-host webhooks)
+    netmask: 255.255.255.0
+    vlan: 1990
+    switch_ip: 192.168.88.1  # MikroTik switch IP
 
 ports:
-  count: 6                 # How many ports to use (1-6)
+  vlan_start: 1991
+  num_ports: 6               # Provisioning ports (1-6)
+  local_ip: 169.254.1.2
 
 credentials:
   cambium:
     username: admin
-    password: <device-password>
+    password: "${CAMBIUM_PASSWORD}"
   tarana:
     username: admin
-    password: <device-password>
+    password: "${TARANA_PASSWORD}"
   tachyon:
     username: root
-    password: <device-password>
+    password: "${TACHYON_PASSWORD}"
 
 firmware:
-  auto_update: true        # Auto-update to latest firmware
-  download_timeout: 300    # Seconds to wait for downloads
+  dual_bank_update: true
+  verify_after_reboot: true
+  reboot_wait_timeout: 180   # Valid range: 60-600 seconds
+  checker:
+    enabled: true
+    default_auto_download: true
 
 display:
   # 0 = use native X DPMS for idle handling. Set a value greater than 0 to
   # enable the JavaScript display-sleep timer.
   sleep_timeout: 0
-  wake_on_connect: true    # Wake the screen when a device is plugged in
-  use_dpms: true           # X DPMS via `sudo -u kiosk env DISPLAY=:0 xset`
-  use_backlight: true      # sysfs backlight fallback (and complement to DPMS)
+  wake_on_connect: true      # Wake the screen when a device is plugged in
+  use_dpms: true             # X DPMS via `sudo -u kiosk env DISPLAY=:0 xset`
+  use_backlight: true        # sysfs backlight fallback (and complement to DPMS)
 ```
 
-### `firmware.yaml`
+### `manifest.yaml` (optional)
 
-Firmware version mappings:
+Optional firmware and template version mappings live at `/var/lib/provisioner/repo/manifest.yaml`. See [`manifest.yaml.example`](manifest.yaml.example) for the schema. Filename-based discovery also works without a manifest.
 
-```yaml
-cambium:
-  force_300_25: "4.7.2"
-  force_400c: "4.7.2"
-
-tarana:
-  g1: "8.0.1-2024-11"
-
-tachyon:
-  t307: "2.1.5"
-```
-
-The system automatically downloads firmware from vendor CDNs if needed.
+The firmware checker can automatically download firmware for enabled sources (such as Tachyon and MikroTik) when WAN access is available.
 
 ---
 
@@ -397,7 +393,9 @@ ws.onmessage = (event) => {
 };
 ```
 
-See [API.md](docs/API.md) for complete endpoint documentation.
+See [API.md](docs/API.md) for complete endpoint documentation and [CLI.md](docs/CLI.md) for the `provisioner`, `provisioner-cli`, and `provisioner-web` commands. FastAPI also serves interactive OpenAPI documentation at `http://<host>:8080/docs`.
+
+See [docs/README.md](docs/README.md) for the full documentation map (host setup, single-port setup, vendor references, bench evidence, and troubleshooting).
 
 See [wisp-reach-sop.md](docs/wisp-reach-sop.md) for the macOS USB Ethernet factory-device access procedure.
 
@@ -443,11 +441,11 @@ See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) for more issues and solutions.
 
 ### Components
 
-- **Port Manager** (`provisioner/port_manager.py`): Core state machine, device detection, boot wait logic
-- **Switch Listener** (`provisioner/switch_listener.py`): RouterOS API client, listens for link up/down webhooks
+- **Port Manager** (`provisioner/port_manager.py`): Core state machine, device detection, boot wait, and BOOTP listener logic
+- **Switch Webhook & API** (`provisioner/web/api.py`, `/api/switch/port-event`): Receives RouterOS link up/down webhooks and exposes REST control endpoints
 - **Device Handlers** (`provisioner/handlers/`): Vendor-specific provisioning logic for Cambium, MikroTik, Tachyon, Tarana, and Ubiquiti
-- **Firmware Manager** (`provisioner/firmware.py`): Downloads and caches firmware files
-- **Web API** (`provisioner/web/api.py`): FastAPI server, WebSocket broadcaster
+- **Firmware Manager** (`provisioner/firmware.py`, `provisioner/firmware_checker.py`): Downloads and caches firmware files
+- **WebSocket Broadcaster** (`provisioner/web/websocket.py`): Real-time dashboard status and port-event stream
 - **Web UI** (`provisioner/web/templates/`): Tailwind CSS dashboard, vanilla JavaScript
 
 ### Network Flow
@@ -489,24 +487,26 @@ The state machine handles:
 
 ### Local Setup
 
+Requires Python 3.11 or newer:
+
 ```bash
 git clone https://github.com/isolson/equipment-provisioner.git
 cd equipment-provisioner
 python3 -m venv venv
 source venv/bin/activate
-pip install -r requirements.txt
+pip install -e ".[dev,web,snmp]"
 ```
 
-### Run Tests
+### Run Tests and Local Gates
 
 ```bash
-pytest tests/ -v
+pytest
+python scripts/check_docs.py
+python scripts/check_templates.py
+python scripts/check_bench_evidence.py --all --repo-only
 ```
 
-Current test coverage:
-- Port manager state transitions (boot wait, link flaps, ping disconnect)
-- MikroTik ARP detection invariants
-- API response completeness
+See [docs/README.md](docs/README.md) and [STANDARDS.md](STANDARDS.md) for architecture and development standards.
 
 ### Deploy to Remote Host
 

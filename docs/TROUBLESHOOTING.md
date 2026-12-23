@@ -47,7 +47,7 @@ journalctl -u provisioner-web --no-pager -n 50
 ss -tlnp | grep 8080
 ```
 
-If another process is using port 8080, change the port in `config.yaml` or start with `--port 8081`.
+If another process is using port 8080, start `provisioner-web` with `--port 8081` (or update the `--port` argument in `systemd/provisioner-web.service`).
 
 **Kiosk mode not starting:**
 ```bash
@@ -111,7 +111,7 @@ curl -X POST -H 'Content-type: application/json' \
   "$SLACK_WEBHOOK_URL"
 ```
 
-**Check that the Pi has internet access** (notifications require outbound HTTPS). The provisioner itself doesn't need internet, but webhooks do.
+**Check that the host has internet access** (notifications require outbound HTTPS). Provisioning devices locally does not need internet, but webhooks do.
 
 Webhooks are configured in `/etc/provisioner/config.yaml` or via environment variables in `/etc/provisioner/provisioner.env`.
 

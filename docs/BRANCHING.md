@@ -8,7 +8,7 @@ feature-branch deploy, hardware test, and rollback.
 The host records what's deployed in `/opt/provisioner/.deployed-rev` (`<sha>[-dirty] <branch> <utc-timestamp>`, written by deploy.sh):
 
 ```bash
-ssh serveradmin@192.168.10.50 cat /opt/provisioner/.deployed-rev
+ssh <user>@<host-ip> cat /opt/provisioner/.deployed-rev
 ```
 
 ## The production contract
@@ -34,7 +34,7 @@ After a refactor phase merges to `main` (see `docs/epic-vendor-isolation-refacto
 
 1. `systemctl is-active provisioner-web` is `active`; `journalctl -u provisioner-web --since -5min` has no tracebacks (catches the boot-crash class from missed registry sites).
 2. Kiosk touchscreen renders the port grid; `curl -s localhost:8080/health` returns 200 and `curl -s localhost:8080/api/ports` returns the port array. (Root-level liveness is `/health`; the port/status API is under `/api/`.)
-3. `curl -s localhost:8080/setup/readiness` returns OK; setup UI loads.
+3. `curl -s localhost:8080/api/setup/readiness` returns OK; setup UI loads.
 4. Plug in one on-hand device → detection badge appears with the correct vendor.
 5. Run one full provisioning cycle to COMPLETE.
 
@@ -79,7 +79,7 @@ git checkout <previous-good-sha>      # see .deployed-rev history / git log prod
 3. `git checkout production && git merge --ff-only hotfix/<thing> && git push origin production`, then deploy from `production`.
 4. Open a PR of the same branch into `main`; resolve any refactor-moved-the-code conflicts in the PR (production already has the fix).
 
-## Bootstrap note (2026-06-11) — one-time exception
+## Historical bootstrap note (2026-06-11) — one-time exception
 
 `production` was pinned at `cfddf15` (`isolson/tachyon-fake-upload-bug`, PR #82), which was the tree actually deployed on the host at pin time. Because PRs squash-merge, `cfddf15` will never be an ancestor of `main`, so the **first** promotion after #82 merges must be a one-time non-fast-forward reset:
 

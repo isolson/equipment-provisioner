@@ -3,11 +3,11 @@
 ## Current Tachyon bench records
 
 The exact final-firmware record for `TNA-303L-65` on `1.15.1 rev 8541` is
-indexed at `bench-evidence/tachyon/TNA-303L-65/1.15.1-rev-8541/`. The secure
-bench host has the transition HAR and the known-good post-apply backup at the
-matching raw path. The exact pre-first-apply no-config backup is still
-missing. Do not mark this evidence set complete until that baseline is
-captured.
+indexed at `bench-evidence/tachyon/TNA-303L-65/1.15.1-rev-8541/`. The record
+includes the transition HAR, the reset/restore HAR, the exact post-reset
+no-config fixture, and the known-good post-apply backup; see
+[`bench-evidence/INVENTORY.md`](../bench-evidence/INVENTORY.md) for current
+transition status.
 
 The 303L record is also process evidence. Its secure HAR and backups may
 contain device or site identity. They are not templates. The separately
@@ -39,13 +39,13 @@ upgrade, and reboot requests. Its configuration has
 transition. The firmware version and device backups are also missing. Keep it
 as process evidence only. Do not use it as a canonical template.
 
-This PR defines the current Tachyon support scope as TNA-301, TNA-302,
+The current Tachyon support scope is TNA-301, TNA-302,
 TNA-303X, and TNA-303L. The checked-in records provide process evidence for
 TNA-301 and TNA-303L. Do not claim hardware validation for TNA-302 or TNA-303X
 until their model-specific evidence is captured and checked in. TNA-305X,
 TNA-305A, and TNS-100 are out of scope until their evidence exists.
 
-Use this layout in both locations:
+### Standard evidence directory layout (all vendors)
 
 ```text
 <vendor>/<model>/<firmware>/

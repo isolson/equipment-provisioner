@@ -26,7 +26,7 @@ The export still holds the 4 fleet SM profiles, with profile use turned off.
 
 ## Network
 
-Customer-outbuilding and business PTP links use no VLAN. Isaac decided this on 2026-09-28. The link is untagged. Each radio gets its management address by DHCP on that untagged network.
+Customer-outbuilding and business PTP links use no VLAN. The operator decided this on 2026-09-28. The link is untagged. Each radio gets its management address by DHCP on that untagged network.
 
 | Setting | Target value | Value in the export |
 |---|---|---|

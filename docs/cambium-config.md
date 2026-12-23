@@ -215,12 +215,12 @@ The SM baseline (fleet policy, verified exact on read-back):
 | Management address | DHCP |
 | DNS | From DHCP |
 | NTP | `time.google.com`, `time.cloudflare.com` |
-| Syslog | 100.126.15.28, UDP 514, mask 31 |
-| cnMaestro | `cnmaestro.infra.treehouse.mn`, agent on, zero touch on |
+| Syslog | Configured fleet syslog server, UDP 514, mask 31 |
+| cnMaestro | Configured fleet cnMaestro hostname, agent on, zero touch on |
 | SNMP | Protocol version 1, remote access on; community via the secret path |
 | SSH / Telnet | SSH on, Telnet off |
 | Country | US |
-| Scan mask (per family) | Bits: 1 = 20 MHz, 2 = 40, 16 = 80, 32 = 160. ePMP-4K `51` (20/40/80/160), ePMP-3K `19` (20/40/80). Factory is `3` (20 and 40 only), which cannot follow an 80 MHz access point. |
+| Scan mask (per model) | Bits: 1 = 20 MHz, 2 = 40, 16 = 80, 32 = 160. Force 300 family and ePMP 4518: `19` (20/40/80); ePMP 46xx (including 4600C): `51` (20/40/80/160). Factory is `3` (20 and 40 only), which cannot follow an 80 MHz access point. See [SM scan-width policy](#sm-scan-width-policy-2026-09-10). |
 
 The SM radio role (verified exact on read-back):
 
@@ -422,14 +422,13 @@ These are handled automatically by `config_import` with `skipIllegal=1`.
 
 ## Firmware Upload
 
-See `provisioner/handlers/cambium.py` — firmware uses `/admin/flashops`
-endpoint with multipart upload. This is separate from config.
+See [Dual-bank firmware update (issue #58)](#dual-bank-firmware-update-issue-58) and `provisioner/handlers/cambium.py`: firmware upload uses `local_upload_image` / `get_upload_status` on firmware older than 5.11, and `upload_sw_image_local` / `upgrade_sw_image_local` / `get_upgrade_status` on 5.11 and newer (and ePMP AX). The `/admin/system/flashops` endpoint in `cambium.py` is used only for TAR configuration archive restores, not firmware updates.
 
 ---
 
 ## Debugging Tips
 
-- Always check `journalctl -u provisioner -f` during provisioning
+- Always check `journalctl -u provisioner-web -f` during provisioning
 - `config_import` logs success state and error presence, not response secrets
 - The apply-status poll logs progress and final `applyFinished` state
 - `set_param` failures log error presence, not response values
@@ -505,10 +504,6 @@ first-pass and second-pass split. ePMP AX uses the explicit sequence for
 both passes.
 
 ---
-
-*Last updated: 2026-08-24*
-*This document is the source of truth for Cambium API behavior. Update it
-when new endpoints or behaviors are confirmed on actual hardware.*
 
 ## Secret and account acceptance — confirmed 2026-09-10
 
@@ -619,3 +614,8 @@ acceptance: the first-boot/password response must report application success.
 Bench deployment note: the older running host received scoped handler, config
 schema, and credential-forwarding changes. The credentials-page addition is
 in PR 168 and requires deployment of that page/API stack after merge.
+
+---
+
+*This document is the source of truth for Cambium API behavior. Update it when
+new endpoints or behaviors are confirmed on actual hardware.*

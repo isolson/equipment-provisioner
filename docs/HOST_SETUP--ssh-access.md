@@ -2,30 +2,30 @@
 
 ## SSH access
 
-The kiosk image creates a `serveradmin` user with sudo and an authorized key. From a dev workstation:
+The kiosk image creates an admin user with sudo and an authorized key. From a dev workstation:
 
 ```bash
-ssh -i ~/.ssh/id_conductor serveradmin@<host-ip>
+ssh -i ~/.ssh/<deploy-key> <user>@<host-ip>
 ```
 
 ### 1Password SSH agent
 
-If your dev machine's `~/.ssh/config` sets `IdentityAgent` to the 1Password agent for `Host *`, the agent burns through auth attempts with its own keys before `id_conductor` is offered. The host then disconnects with "Too many authentication failures".
+If your dev machine's `~/.ssh/config` sets `IdentityAgent` to the 1Password agent for `Host *`, the agent burns through auth attempts with its own keys before your deploy key is offered. The host then disconnects with "Too many authentication failures".
 
-Workaround — explicitly bypass the agent and the host's `IdentitiesOnly`:
+Workaround — explicitly bypass the agent and enforce `IdentitiesOnly`:
 
 ```bash
 unset SSH_AUTH_SOCK
-ssh -i ~/.ssh/id_conductor -o IdentitiesOnly=yes serveradmin@<host-ip>
+ssh -i ~/.ssh/<deploy-key> -o IdentitiesOnly=yes <user>@<host-ip>
 ```
 
 Or add a per-host alias in `~/.ssh/config`:
 
 ```
 Host provisioner
-    HostName 192.168.10.50
-    User serveradmin
-    IdentityFile ~/.ssh/id_conductor
+    HostName <host-ip>
+    User <user>
+    IdentityFile ~/.ssh/<deploy-key>
     IdentitiesOnly yes
     IdentityAgent none
 ```
