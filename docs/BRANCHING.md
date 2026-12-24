@@ -79,7 +79,7 @@ git checkout <previous-good-sha>      # see .deployed-rev history / git log prod
 3. `git checkout production && git merge --ff-only hotfix/<thing> && git push origin production`, then deploy from `production`.
 4. Open a PR of the same branch into `main`; resolve any refactor-moved-the-code conflicts in the PR (production already has the fix).
 
-## Historical bootstrap note (2026-06-11) — one-time exception
+## Bootstrap note (2026-06-11) — one-time exception
 
 `production` was pinned at `cfddf15` (`isolson/tachyon-fake-upload-bug`, PR #82), which was the tree actually deployed on the host at pin time. Because PRs squash-merge, `cfddf15` will never be an ancestor of `main`, so the **first** promotion after #82 merges must be a one-time non-fast-forward reset:
 

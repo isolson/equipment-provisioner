@@ -2,7 +2,7 @@
 
 **Connect a device. The provisioner configures it automatically.**
 
-The provisioner detects devices, applies configuration, and updates firmware. It supports Cambium, MikroTik, Tachyon, Tarana, and Ubiquiti devices (plus passive detection for Evolution Digital devices). It can provision up to six devices at the same time.
+The provisioner detects devices, applies configuration, and updates firmware. It supports Cambium, MikroTik, Tachyon, Tarana, and Ubiquiti devices. It can provision up to six devices at the same time.
 
 ## Provisioning North Star
 
@@ -393,9 +393,7 @@ ws.onmessage = (event) => {
 };
 ```
 
-See [API.md](docs/API.md) for complete endpoint documentation and [CLI.md](docs/CLI.md) for the `provisioner`, `provisioner-cli`, and `provisioner-web` commands. FastAPI also serves interactive OpenAPI documentation at `http://<host>:8080/docs`.
-
-See [docs/README.md](docs/README.md) for the full documentation map (host setup, single-port setup, vendor references, bench evidence, and troubleshooting).
+See [API.md](docs/API.md) for complete endpoint documentation.
 
 See [wisp-reach-sop.md](docs/wisp-reach-sop.md) for the macOS USB Ethernet factory-device access procedure.
 
@@ -505,8 +503,6 @@ python scripts/check_docs.py
 python scripts/check_templates.py
 python scripts/check_bench_evidence.py --all --repo-only
 ```
-
-See [docs/README.md](docs/README.md) and [STANDARDS.md](STANDARDS.md) for architecture and development standards.
 
 ### Deploy to Remote Host
 

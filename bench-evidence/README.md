@@ -74,7 +74,9 @@ The current Tachyon records are under
 [`tachyon/TNA-303L-65/1.12.4/`](tachyon/TNA-303L-65/1.12.4/) (pre-migration schema witness),
 [`tachyon/TNA-303L-65/unknown/`](tachyon/TNA-303L-65/unknown/) (customer-network PTP reference), and
 [`tachyon/TNA-301/1.15.1-rev-55177/`](tachyon/TNA-301/1.15.1-rev-55177/).
-Their redacted indexes are usable in checkout.
+Their redacted indexes are usable in checkout. The secure raw set for
+`TNA-301/1.15.1-rev-55177` is incomplete until the exact pre-first-apply
+no-config backup exists.
 
 The MikroTik and Teltonika records are under
 [`mikrotik/hEX_S/7.23.5/`](mikrotik/hEX_S/7.23.5/) (business wired modes; `router<->switch` transitions recorded),

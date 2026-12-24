@@ -2,7 +2,7 @@
 
 ## install.sh
 
-Legacy/manual installation script (prefer `scripts/setup.sh` or the kiosk image in `image/chroot-install.sh` for current x86_64 ThinkPad Yoga 11e hosts).
+Installation script called by `scripts/setup.sh` (or run directly for manual installs; see `image/chroot-install.sh` for the x86_64 ThinkPad Yoga 11e kiosk image).
 
 ```bash
 # Full install

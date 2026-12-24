@@ -113,19 +113,3 @@ is not changed; production credentials are a separate step.
 Bench unit 2 (serial redacted) used `--unit 2 --site <site>` and
 received its site switch identity at `192.168.10.3`. Firmware updated from
 10.1 to 10.4. Both configuration read-backs passed (22 checks).
-
-## Other repository scripts
-
-| Script | Purpose |
-| --- | --- |
-| `deploy.sh` | Operator-only deploy/rollback script syncing code to `/opt/provisioner/` (`docs/BRANCHING.md`). |
-| `check_docs.py` | Validates local links, banned informal terms, credential literals, and pinned doc facts. |
-| `check_templates.py` | Validates config template syntax, placeholder rules, and handler `FIELD_OWNERSHIP` contracts. |
-| `check_bench_evidence.py` | Validates committed manifests and structure fixtures (`--all --repo-only`) or host raw captures. |
-| `summarize_har.py` | Generates redacted `capture-summary.md` files from raw HAR captures on the bench host. |
-| `redact_bench_fixture.py` | Generates redacted `*.structure.json` fixtures from raw device backups. |
-| `build_baseline.py` | Builds sanitized baseline templates from reviewed exports. |
-| `qualification_override.py` | Operator-only temporary (<=24h) qualification override for first-run bench captures. |
-| `capture_routeros_first_login.py` | Captures sanitized RouterOS 7.20+ first-login SSH prompts (`docs/EVIDENCE_RUNBOOK.md`). |
-| `bench_read_fields.py` | Reads named non-secret device fields on a bench port (`docs/bench-agent-access.md`). |
-| `bench_poe_cycle.py` | Cycles switch PoE on a verified bench port with `--dry-run` support (`docs/bench-agent-access.md`). |

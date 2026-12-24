@@ -20,7 +20,9 @@ Record these items before the deploy:
 - Expected service, device, and readback results.
 - Stop conditions and the rollback command.
 
-Example: for a Tachyon TNA-303L-65 test on port 4, skip firmware when both device banks already contain the target version and test the configuration request first.
+For the current Tachyon test, use port 4 and the TNA-303L-65 model. Skip
+firmware when both device banks already contain the target version. Test the
+configuration request first.
 
 ## 2. Capture the rollback point
 
@@ -124,14 +126,15 @@ curl -sS -X POST http://<host-ip>:8080/api/provision \
 
 Confirm these results in order:
 
-1. The test port detects the expected vendor and model.
+1. Port 4 detects Tachyon and TNA-303L-65.
 2. Login succeeds.
 3. Firmware stays unchanged when `skip_firmware` is true.
-4. Config apply returns success.
+4. Config POST returns success.
 5. Config readback confirms non-secret fields.
 6. The port reports `success` or `COMPLETE`.
 
-Inspect the service log for configuration errors (for example, HTTP 400 from `/cgi.lua/config` on Tachyon).
+For the Tachyon fix, inspect the service log for the config result. The log
+must not contain HTTP 400 from `/cgi.lua/config`.
 
 If the device reboots, wait for one normal reconnect. Stop the test if the
 device enters a repeating reboot cycle or loses its management path.

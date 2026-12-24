@@ -2,8 +2,6 @@
 
 The provisioner web server exposes a REST API and WebSocket endpoint for monitoring and control. REST endpoints use the `/api` prefix (except the root liveness probe `GET /health` and HTML UI pages `/`, `/setup`, `/files`, `/firmware`, `/network-modes`, `/labels`). WebSocket status updates use `/ws/status`.
 
-FastAPI also serves interactive OpenAPI schema documentation at `http://<host>:8080/docs` and `http://<host>:8080/redoc`.
-
 Base URL: `http://<host>:8080/api`
 
 ## First-Run Setup
@@ -90,15 +88,15 @@ accepted; `scope=shared` is refused.
 
 ### GET /config-assets/content
 
-Read metadata and content for a non-protected configuration asset (`path` query parameter). Protected field exports return metadata only and never return file content.
+Read editable text content for a non-protected configuration asset (`path` query parameter). Returns HTTP `403` for protected assets so protected content never leaves the host.
 
 ### PUT /config-assets/content
 
-Update a non-protected configuration asset in place. Refuses protected field exports and rejects field-ownership contract violations.
+Update a non-protected configuration asset in place. Refuses protected field exports with HTTP `403` and rejects field-ownership contract violations.
 
 ### DELETE /config-assets/content
 
-Delete a configuration asset by `path`.
+Delete one editable non-protected configuration asset by `path`. Returns HTTP `403` for protected assets.
 
 ### GET /config-baselines?device_type=cambium
 
@@ -534,7 +532,7 @@ Move a firmware file to another supported `device_type` folder.
 - `POST /firmware/check-now` — Trigger an immediate firmware update check across enabled sources (or one selected source).
 - `POST /firmware/download-update` — Download an available firmware update identified by the checker.
 - `POST /firmware/set-channel` — Switch a firmware source channel (for example `release` / `beta` / `stable`).
-- `POST /firmware/checker-toggle` — Enable or disable a firmware source or auto-download setting.
+- `POST /firmware/checker-toggle` — Enable or disable the firmware checker at runtime (`enabled` query parameter).
 
 ## Config Management
 
