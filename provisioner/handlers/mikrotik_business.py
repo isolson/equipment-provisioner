@@ -14,13 +14,15 @@ from pathlib import Path
 
 PROFILE_MARKER = "treehouse-business-v1:"
 PROFILE_ROOT = Path(__file__).resolve().parents[2] / "configs/templates/mikrotik/modes"
-MODES = ("router", "switch")
-ROUTER_IP = "192.168.10.1"
-# The switch takes its management address from the router's DHCP. The bench
-# host reaches the business LAN from this /32 on the isolated interface.
+MANAGEMENT_IPS = {"router": "192.168.10.1", "switch": "192.168.10.2"}
+
+# Only the fixed-uplink import has a 7.23.5 switch readback.
+# See bench-evidence/mikrotik/hEX_S/7.23.5/capture-summary.md.
+SWITCH_IMPORT_SHA256 = "64636feeb9aef3566e658c87a12f8076a631b144eac21cedcc7130c49a2969c6"
+QUALIFIED_HARDWARE = ("hEX S", "arm", "7.23.5")
 BENCH_SOURCE = "192.168.10.254"
+DISCOVERY_SOURCE = "192.168.88.11"
 MANAGEMENT_NETWORK = ipaddress.ip_network("192.168.10.0/24")
-SWITCH_PORTS = ("ether1", "ether2", "ether3", "ether4", "ether5", "sfp1")
 _MAC = r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}"
 
 # Full import replaces only the preflight-approved bench layout. Users and
@@ -49,17 +51,20 @@ CLEANUP = """
 
 
 def profile_text(mode):
-    if mode not in MODES:
+    if mode not in MANAGEMENT_IPS:
         raise ValueError("Unknown business role")
-    return CLEANUP + (PROFILE_ROOT / ("business-%s.rsc" % mode)).read_text()
+    text = CLEANUP + (PROFILE_ROOT / ("business-%s.rsc" % mode)).read_text()
+    if mode == "switch" and hashlib.sha256(text.encode()).hexdigest() != SWITCH_IMPORT_SHA256:
+        raise ValueError("Unqualified business switch import")
+    return text
 
 
-async def ensure_source(interface):
+async def ensure_source(handler):
     """Use an interface-only /32; never install a route to the host's LAN."""
-    if not interface:
+    if not handler.interface:
         raise ValueError("A dedicated bench interface is required")
     proc = await asyncio.create_subprocess_exec(
-        "ip", "address", "replace", BENCH_SOURCE + "/32", "dev", interface,
+        "ip", "address", "replace", BENCH_SOURCE + "/32", "dev", handler.interface,
         "noprefixroute", stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     await proc.communicate()
     if proc.returncode:
@@ -68,7 +73,7 @@ async def ensure_source(interface):
 
 async def connect(handler):
     # A failed switch login must never redirect the operation to its router.
-    await ensure_source(handler.interface)
+    await ensure_source(handler)
     handler._bind_ip_cache = None
     return await handler.connect()
 
@@ -80,32 +85,23 @@ def check_expressions(mode):
     def count(name, path, where, n):
         checks[name] = '[:len [%s find%s]] = %d' % (path, ' where '+where if where else '', n)
     count('physical_ports', '/interface ethernet', '', 6)
-    # The router keeps DHCP snooping. The switch has no single trusted port.
-    count('bridge', '/interface bridge', 'name="bridge" and vlan-filtering=yes and dhcp-snooping=%s' % ('yes' if router else 'no'), 1)
+    count('bridge', '/interface bridge', 'name="bridge" and vlan-filtering=yes and dhcp-snooping=yes', 1)
     count('bridge_ports', '/interface bridge port', 'bridge="bridge" and pvid=10 and ingress-filtering=yes', 5 if router else 6)
-    trunks = ['ether2', 'ether4', 'ether5'] if router else list(SWITCH_PORTS)
-    for port in trunks:
+    for port in ['ether2', 'ether4', 'ether5'] + ([] if router else ['ether1']):
         count('trunk_'+port, '/interface bridge port', 'interface="%s" and frame-types=admit-all' % port, 1)
-    for port in (['ether3', 'sfp1'] if router else []):
+    for port in ['ether3', 'sfp1']:
         count('access_'+port, '/interface bridge port', 'interface="%s" and frame-types=admit-only-untagged-and-priority-tagged' % port, 1)
     count('wan_bridge', '/interface bridge port', 'interface="ether1"', 0 if router else 1)
     for vlan in [10,20,40,70]:
-        tagged = 'bridge' if vlan == 10 else ';'.join((['bridge'] if router else []) + trunks)
-        checks['vlan_%s_tagged'%vlan] = '[:tostr [/interface bridge vlan get [find where dynamic=no and vlan-ids=%d] tagged]] = "%s"' % (vlan,tagged)
+        tagged = 'bridge' if vlan == 10 else ('bridge,ether2,ether4,ether5' if router else 'ether1,ether2,ether4,ether5')
+        checks['vlan_%s_tagged'%vlan] = '[:tostr [/interface bridge vlan get [find where dynamic=no and vlan-ids=%d] tagged]] = "%s"' % (vlan,tagged.replace(',', ';'))
     count('vlan_interfaces', '/interface vlan', '', 4 if router else 1)
-    if router:
-        count('management_address','/ip address','address="%s/24" and interface="vlan10-internal" and disabled!=yes'%ROUTER_IP,1)
-    else:
-        count('management_address','/ip address','interface="vlan10-internal" and dynamic=yes and disabled!=yes',1)
-    count('address_count','/ip address','dynamic=no',4 if router else 0)
+    count('management_address','/ip address','address="%s/24" and interface="vlan10-internal" and disabled!=yes'%MANAGEMENT_IPS[mode],1)
+    count('address_count','/ip address','dynamic=no',4 if router else 1)
     count('nat_count','/ip firewall nat','disabled!=yes',2 if router else 0)
     count('dhcp_servers','/ip dhcp-server','disabled!=yes',4 if router else 0)
     count('dhcp_networks','/ip dhcp-server network','',4 if router else 0)
-    if router:
-        count('dhcp_clients','/ip dhcp-client','disabled!=yes and interface="ether1"',1)
-    else:
-        count('dhcp_clients','/ip dhcp-client','disabled!=yes',1)
-        count('management_dhcp_client','/ip dhcp-client','disabled!=yes and interface="vlan10-internal" and add-default-route=yes and use-peer-dns=no and use-peer-ntp=no',1)
+    count('dhcp_clients','/ip dhcp-client','disabled!=yes and interface="ether1"',1 if router else 0)
     if router:
         for name,vlan,prefix,lease in [('internal',10,24,'12h'),('iot',20,24,'12h'),('guest',40,22,'2h'),('openroam',70,23,'2h')]:
             count('scope_'+name,'/ip dhcp-server network','address="192.168.%d.0/%d" and gateway="192.168.%d.1"'%(vlan,prefix,vlan),1)
@@ -118,10 +114,8 @@ def check_expressions(mode):
         for name in ['Guest: internet only','OpenRoam: internet only','IoT !-> Internal','IoT !-> Guest','IoT !-> OpenRoam','drop unsolicited WAN']:
             count('isolation_'+name,'/ip firewall filter','comment="%s" and chain=forward and action=drop and disabled!=yes'%name,1)
     else:
-        count('static_routes','/ip route','dynamic=no',0)
-        count('management_route','/ip route','dst-address="0.0.0.0/0" and dynamic=yes and disabled!=yes',1)
-        count('trusted_ports','/interface bridge port','trusted=yes',0)
-        count('wan_list','/interface list','name="WAN"',0)
+        count('management_route','/ip route','dst-address="0.0.0.0/0" and gateway="192.168.10.1" and disabled!=yes',1)
+        count('trusted_uplink','/interface bridge port','interface="ether1" and trusted=yes',1)
     for service in ['ssh','www-ssl','winbox']:
         count('service_'+service,'/ip service','name="%s" and disabled!=yes and address="192.168.10.0/24"'%service,1)
     for service in ['telnet','ftp','www','api','api-ssl']:
@@ -157,18 +151,11 @@ async def read_state(handler, mode):
             'management_ip':handler.ip}
 
 
-async def device_macs(handler):
-    """Return the lowercase MAC addresses of the device's physical ports."""
-    output = await handler._run_command(
-        ':foreach i in=[/interface ethernet find] do={:put [/interface ethernet get $i mac-address]}')
-    return {mac.lower() for mac in re.findall(r"\b%s\b" % _MAC, output)}
-
-
 async def _arp_mac(interface, ip, limit):
-    """ARP one address from the bench source. Return the replying MAC."""
+    """Use the existing isolated ARP source even before a management login."""
     async with limit:
         proc = await asyncio.create_subprocess_exec(
-            "arping", "-c", "1", "-w", "1", "-I", interface, "-s", BENCH_SOURCE, ip,
+            "arping", "-c", "1", "-w", "1", "-I", interface, "-s", DISCOVERY_SOURCE, ip,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
         try:
             stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
@@ -176,6 +163,8 @@ async def _arp_mac(interface, ip, limit):
             proc.kill()
             await proc.wait()
             return None
+    if proc.returncode:
+        return None
     match = re.search(r"\[(%s)\]" % _MAC, stdout.decode(errors="ignore"))
     return match.group(1).lower() if match else None
 
@@ -183,18 +172,13 @@ async def _arp_mac(interface, ip, limit):
 async def _switch_replies(interface, macs):
     """Find the addresses on the business LAN that answer ARP with one of macs.
 
-    The switch gets its address by DHCP, so the executor sweeps the /24 on the
-    isolated bench interface. The router address and the bench source are skipped.
+    A lease can change between connections. Skip the router and bench source.
     """
-    skip = {ROUTER_IP, BENCH_SOURCE}
+    skip = {MANAGEMENT_IPS["router"], BENCH_SOURCE}
     hosts = [str(ip) for ip in MANAGEMENT_NETWORK.hosts() if str(ip) not in skip]
     limit = asyncio.Semaphore(64)
     replies = await asyncio.gather(*(_arp_mac(interface, ip, limit) for ip in hosts))
     return [(ip, mac) for ip, mac in zip(hosts, replies) if mac in macs]
-
-
-async def find_switch(interface, macs):
-    return [ip for ip, _ in await _switch_replies(interface, macs)]
 
 
 DISCOVERY_ROOT = Path("/var/lib/provisioner/business-switches")
@@ -216,6 +200,15 @@ def remember_switch(interface, macs):
     temporary.replace(path)
 
 
+def remember_verified_mode(interface, mode, info):
+    """Use the MAC already read by get_info after authenticated verification."""
+    if not interface:
+        return
+    mac = info.mac_address if mode == "switch" else None
+    macs = {mac.lower()} if mac and re.fullmatch(_MAC, mac) else set()
+    remember_switch(interface, macs)
+
+
 async def rediscover_switch(interface):
     path = _switch_file(interface)
     if not path.is_file():
@@ -225,31 +218,19 @@ async def rediscover_switch(interface):
         isinstance(mac, str) and re.fullmatch(_MAC, mac) for mac in macs
     ):
         raise ValueError("Invalid switch discovery record")
-    await ensure_source(interface)
     matches = await _switch_replies(interface, set(macs))
     if len(matches) > 1:
         raise ValueError("Multiple addresses match the saved switch")
     return matches[0] if matches else None
 
 
-async def _candidates(handler, mode, macs):
-    if mode == "router":
-        return [ROUTER_IP]
-    return await find_switch(handler.interface, macs)
-
-
 async def apply(handler, mode):
     text=profile_text(mode)
-    await ensure_source(handler.interface)
+    await ensure_source(handler)
     info=await handler.get_info()
     serial=info.serial_number
-    if not serial or info.model!='hEX S' or info.hardware_version!='arm' or info.firmware_version!='7.23.5':
+    if not serial or (info.model, info.hardware_version, info.firmware_version) != QUALIFIED_HARDWARE:
         raise ValueError('Unqualified business hardware or firmware')
-    # Record the port MACs before the import. The switch's new DHCP address is
-    # found by these MACs, and the serial check below pins the result to this unit.
-    macs=await device_macs(handler) if mode=='switch' else set()
-    if mode=='switch' and not macs:
-        raise ValueError('Device MAC addresses could not be read')
     remote='business-profile.rsc'
     async with handler._ssh.start_sftp_client() as sftp:
         async with sftp.open(remote,'w') as f:
@@ -263,24 +244,20 @@ async def apply(handler, mode):
         raise RuntimeError('Business profile import preflight failed')
     await handler._run_command('/execute {/import file-name=business-profile.rsc}')
     await handler.disconnect()
+    handler.ip=MANAGEMENT_IPS[mode]
+    handler._bind_ip_cache=None
     state=None
     try:
         for attempt in range(30):
             await asyncio.sleep(3)
-            state=None
             try:
-                for ip in await _candidates(handler, mode, macs):
-                    await handler.disconnect()
-                    handler.ip=ip
-                    handler._bind_ip_cache=None
-                    if not await handler.connect():
-                        continue
-                    fresh=await handler.get_info()
-                    if fresh.serial_number != serial:
-                        raise ValueError('Device identity changed after import')
-                    state=await read_state(handler,mode)
-                    break
-                if state and all(state['checks'].values()):
+                if not await handler.connect():
+                    continue
+                fresh=await handler.get_info()
+                if fresh.serial_number != serial:
+                    raise ValueError('Device identity changed after import')
+                state=await read_state(handler,mode)
+                if all(state['checks'].values()):
                     state.update(model=fresh.model,firmware=fresh.firmware_version,architecture=fresh.hardware_version)
                     state['render_sha256']=hashlib.sha256(text.encode()).hexdigest()
                     break
@@ -290,13 +267,13 @@ async def apply(handler, mode):
                 pass
         else:
             raise RuntimeError('Business profile did not pass readback')
-        remember_switch(handler.interface, macs)
     finally:
         if handler._ssh:
             async with handler._ssh.start_sftp_client() as sftp:
                 await sftp.remove(remote)
                 if await sftp.exists(remote):
                     raise RuntimeError('Uploaded profile removal failed')
+    remember_verified_mode(handler.interface, mode, fresh)
     return state
 
 

@@ -600,7 +600,7 @@ async def test_presence_check_uses_handler_arp_source_for_unregistered_address(
     state.device_ip = address
     arp_calls, ping_calls = [], []
 
-    async def mock_arp_probe(interface, ip, source_ip=None):
+    async def mock_arp_probe(interface, ip, source_ip=None, expected_mac=None):
         arp_calls.append((ip, source_ip))
         return True
 
@@ -897,7 +897,7 @@ def test_boot_ping_derivation_matches_historical_order():
         "192.168.1.20",   # was DeviceLinkLocalIP.UBIQUITI
         "192.168.88.1",   # was DeviceLinkLocalIP.MIKROTIK
         "192.168.10.1",   # Business router
-        "192.168.10.2",   # Older fixed-address business switch
+        "192.168.10.2",   # First business switch
         "169.254.100.1",  # was DeviceLinkLocalIP.TARANA
     ]
 
@@ -1037,7 +1037,6 @@ async def test_fresh_detection_prefers_saved_switch_over_router(monkeypatch, tmp
     from provisioner.handlers import mikrotik_business as business
 
     monkeypatch.setattr(business, "DISCOVERY_ROOT", tmp_path)
-    monkeypatch.setattr(business, "ensure_source", AsyncMock())
     mac = "aa:bb:cc:00:00:01"
     manager = PortManager(num_ports=1)
     manager._generate_port_configs()
@@ -1064,3 +1063,20 @@ async def test_fresh_detection_prefers_saved_switch_over_router(monkeypatch, tmp
 
     business.remember_switch(interface, set())
     assert await business.rediscover_switch(interface) is None
+
+
+@pytest.mark.asyncio
+async def test_reassigned_lease_triggers_redetection(monkeypatch):
+    manager = PortManager(num_ports=1)
+    manager._generate_port_configs()
+    state = manager.port_states[1]
+    state.device_type = "mikrotik"
+    state.device_ip = "192.168.10.37"
+    state.device_mac = "aa:bb:cc:00:00:01"
+    proc = AsyncMock()
+    proc.returncode = 0
+    monkeypatch.setattr("asyncio.create_subprocess_exec", AsyncMock(return_value=proc))
+    proc.communicate.return_value = (b"Unicast reply from 192.168.10.37 [AA:BB:CC:00:00:02]", b"")
+    assert not await manager._device_present("eth0.1991", state)
+    proc.communicate.return_value = (b"Unicast reply from 192.168.10.37 [AA:BB:CC:00:00:01]", b"")
+    assert await manager._device_present("eth0.1991", state)

@@ -1639,7 +1639,9 @@ class PortManager:
             source_hook = getattr(handler_cls, "discovery_arp_source", None)
             source_ip = source_hook(ip) if source_hook else None
             if source_ip is not None:
-                return await self._arp_probe(interface, ip, source_ip=source_ip)
+                return await self._arp_probe(
+                    interface, ip, source_ip=source_ip, expected_mac=state.device_mac
+                )
         return await self._ping_device(interface, ip)
 
     async def _ping_device(self, interface: str, ip: str, arp_fallback: bool = True) -> bool:
@@ -1679,7 +1681,10 @@ class PortManager:
 
         return False
 
-    async def _arp_probe(self, interface: str, ip: str, source_ip: Optional[str] = None) -> bool:
+    async def _arp_probe(
+        self, interface: str, ip: str, source_ip: Optional[str] = None,
+        expected_mac: Optional[str] = None,
+    ) -> bool:
         """Probe IP presence via ARP on a specific interface."""
         proc = None
         try:
@@ -1694,6 +1699,9 @@ class PortManager:
             )
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5)
             if proc.returncode == 0:
+                # Another client may have taken the old lease.
+                if expected_mac and f"[{expected_mac.lower()}]".encode() not in stdout.lower():
+                    return False
                 logger.info(f"ARP probe hit: {ip} on {interface}")
                 return True
             else:

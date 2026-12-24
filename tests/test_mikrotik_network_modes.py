@@ -50,8 +50,12 @@ async def test_qualified_layout_delegates_to_business_executor(monkeypatch):
 @pytest.mark.asyncio
 async def test_correct_business_profile_is_read_only(monkeypatch, tmp_path):
     from provisioner.handlers import mikrotik_business
+    from types import SimpleNamespace
+
     h = handler()
+    h._device_info = SimpleNamespace()
     monkeypatch.setattr(mikrotik_business, "DISCOVERY_ROOT", tmp_path)
+    mikrotik_business.remember_switch(h.interface, {"aa:bb:cc:00:00:01"})
     before = state("router")
     before.update(profile="business-v1", checks={"physical_ports":True,"policy":True})
     h.network_mode_state = AsyncMock(return_value=before)
@@ -59,6 +63,7 @@ async def test_correct_business_profile_is_read_only(monkeypatch, tmp_path):
     monkeypatch.setattr(mikrotik_business,"apply",executor)
     assert await h.apply_network_mode("router") == before
     executor.assert_not_awaited()
+    assert await mikrotik_business.rediscover_switch(h.interface) is None
 
 
 @pytest.mark.asyncio
@@ -111,59 +116,58 @@ def test_switch_profile_has_no_routing_or_dhcp_server():
     assert "poe-out=forced-on" not in text
 
 
-def _switch_asset():
-    from provisioner.handlers.mikrotik_business import PROFILE_ROOT
-    return (PROFILE_ROOT / "business-switch.rsc").read_text()
+def test_switch_profile_preserves_trusted_uplink_and_access_ports():
+    from provisioner.handlers.mikrotik_business import check_expressions, profile_text
 
-
-def test_switch_profile_takes_management_address_by_dhcp():
-    text = _switch_asset()
-    assert "/ip address add" not in text
-    assert "/ip route add" not in text
-    assert "192.168.10.2" not in text
-    assert ("add interface=vlan10-internal add-default-route=yes "
-            "use-peer-dns=no use-peer-ntp=no disabled=no") in text
-    # Management firewall still admits only the Internal LAN.
-    assert "in-interface=vlan10-internal src-address=192.168.10.0/24" in text
-
-
-def test_switch_profile_treats_every_port_the_same():
-    from provisioner.handlers.mikrotik_business import SWITCH_PORTS
-    text = _switch_asset()
-    for port in SWITCH_PORTS:
-        assert ("add bridge=bridge interface=%s " % port) in text
-    ports = [line for line in text.splitlines() if line.startswith("add bridge=bridge interface=")]
-    assert len(ports) == 6
-    assert all("pvid=10 ingress-filtering=yes frame-types=admit-all" in line for line in ports)
-    assert "trusted=yes" not in text
-    assert "dhcp-snooping=no" in text
-    assert "list=WAN" not in text and "name=WAN" not in text
-    every = ",".join(SWITCH_PORTS)
-    assert "vlan-ids=10 tagged=bridge untagged=%s" % every in text
-    for vlan in (20, 40, 70):
-        assert "vlan-ids=%d tagged=%s" % (vlan, every) in text
-
-
-def test_router_profile_keeps_snooping_and_fixed_port_map():
-    from provisioner.handlers.mikrotik_business import check_expressions
-    checks = check_expressions("router")
-    assert "dhcp-snooping=yes" in checks["bridge"]
-    assert "access_ether3" in checks and "access_sfp1" in checks
-    assert '"192.168.10.1/24"' in checks["management_address"]
-
-
-def test_switch_readback_checks_dhcp_management_and_open_ports():
-    from provisioner.handlers.mikrotik_business import check_expressions
+    text = profile_text("switch")
+    assert "192.168.10.2/24" in text
+    assert "dhcp-snooping=yes" in text
+    trusted = [line for line in text.splitlines() if "trusted=yes" in line]
+    assert len(trusted) == 1 and "interface=ether1 " in trusted[0]
     checks = check_expressions("switch")
-    assert "trusted_uplink" not in checks
-    assert checks["trusted_ports"].endswith("= 0")
-    assert "dhcp-snooping=no" in checks["bridge"]
-    assert "dynamic=yes" in checks["management_address"]
-    assert checks["address_count"].endswith("= 0")
-    assert checks["static_routes"].endswith("= 0")
-    assert 'interface="vlan10-internal" and add-default-route=yes' in checks["management_dhcp_client"]
-    assert checks["vlan_20_tagged"].endswith('"ether1;ether2;ether3;ether4;ether5;sfp1"')
-    assert not any("192.168.10.2" in expression for expression in checks.values())
+    assert "dhcp-snooping=yes" in checks["bridge"]
+    assert "trusted=yes" in checks["trusted_uplink"]
+    for port in ("ether3", "sfp1"):
+        line = next(line for line in text.splitlines() if "interface=" + port + " " in line)
+        assert "frame-types=admit-only-untagged-and-priority-tagged" in line
+        assert "admit-only-untagged-and-priority-tagged" in checks["access_" + port]
+    for vlan in (20, 40, 70):
+        assert f"vlan-ids={vlan} tagged=ether1,ether2,ether4,ether5" in text
+        assert "ether1;ether2;ether4;ether5" in checks[f"vlan_{vlan}_tagged"]
+
+
+@pytest.mark.asyncio
+async def test_changed_switch_import_rejected_before_contact(monkeypatch, tmp_path):
+    from provisioner.handlers import mikrotik_business as business
+
+    name = "business-switch.rsc"
+    text = (business.PROFILE_ROOT / name).read_text()
+    (tmp_path / name).write_text(text.replace("dhcp-snooping=yes", "dhcp-snooping=no"))
+    monkeypatch.setattr(business, "PROFILE_ROOT", tmp_path)
+    monkeypatch.setattr(business, "ensure_source", AsyncMock())
+    h = handler()
+    h.get_info = AsyncMock()
+    with pytest.raises(ValueError, match="Unqualified business switch import"):
+        await business.apply(h, "switch")
+    business.ensure_source.assert_not_awaited()
+    h.get_info.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("managed", [True, False])
+async def test_unqualified_firmware_never_reaches_executor(monkeypatch, managed):
+    from provisioner.handlers import mikrotik_business as business
+
+    before = state()
+    before["firmware"] = "7.23.8 (stable)"
+    if managed:
+        before.update(profile="business-v1", checks={"physical_ports": True})
+    h = handler()
+    h.network_mode_state = AsyncMock(return_value=before)
+    monkeypatch.setattr(business, "apply", AsyncMock())
+    with pytest.raises(ValueError, match="Unqualified"):
+        await h.apply_network_mode("switch")
+    business.apply.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -173,14 +177,6 @@ async def test_readback_reports_connected_address():
     h.ip = "192.168.10.37"
     h._run_command = AsyncMock(return_value="")
     assert (await mikrotik_business.read_state(h, "switch"))["management_ip"] == "192.168.10.37"
-
-
-@pytest.mark.asyncio
-async def test_device_macs_reads_every_port():
-    from provisioner.handlers import mikrotik_business
-    h = handler()
-    h._run_command = AsyncMock(return_value="AA:BB:CC:00:00:01\r\nAA:BB:CC:00:00:02\r\n")
-    assert await mikrotik_business.device_macs(h) == {"aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"}
 
 
 @pytest.mark.asyncio
@@ -194,109 +190,11 @@ async def test_find_switch_matches_mac_and_skips_router_and_source(monkeypatch):
                 "192.168.10.38": "de:ad:be:ef:00:01"}.get(ip)
 
     monkeypatch.setattr(mikrotik_business, "_arp_mac", fake_arp)
-    found = await mikrotik_business.find_switch("test0", {"aa:bb:cc:00:00:01"})
-    assert found == ["192.168.10.37"]
+    found = await mikrotik_business._switch_replies("test0", {"aa:bb:cc:00:00:01"})
+    assert found == [("192.168.10.37", "aa:bb:cc:00:00:01")]
     assert "192.168.10.1" not in probed
     assert "192.168.10.254" not in probed
     assert len(probed) == 252
-
-
-class _Sftp:
-    def __init__(self):
-        self.removed = []
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def open(self, *_args):
-        return _File()
-
-    async def remove(self, name):
-        self.removed.append(name)
-
-    async def exists(self, _name):
-        return False
-
-
-class _File:
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    async def write(self, _text):
-        return None
-
-
-class _Ssh:
-    def __init__(self):
-        self.sftp = _Sftp()
-
-    def start_sftp_client(self):
-        return self.sftp
-
-    async def run(self, *_args, **_kwargs):
-        from types import SimpleNamespace
-        return SimpleNamespace(exit_status=0, stdout="No syntax errors found")
-
-
-def _info(serial):
-    from types import SimpleNamespace
-    return SimpleNamespace(serial_number=serial, model="hEX S", hardware_version="arm",
-                           firmware_version="7.23.5")
-
-
-def _switch_handler(monkeypatch, serials, candidates):
-    from provisioner.handlers import mikrotik_business
-    h = handler()
-    h.ip = "192.168.10.2"
-    h._ssh = _Ssh()
-    connected = []
-    h.get_info = AsyncMock(side_effect=[_info(s) for s in serials])
-    h._run_command = AsyncMock(side_effect=lambda command: "AA:BB:CC:00:00:01" if "mac-address" in command else "")
-    h.disconnect = AsyncMock()
-
-    async def fake_connect():
-        connected.append(h.ip)
-        h._ssh = _Ssh()
-        return True
-
-    h.connect = fake_connect
-    lookups = []
-
-    async def fake_find(interface, macs):
-        lookups.append((interface, macs))
-        return candidates
-
-    async def no_sleep(_seconds):
-        return None
-
-    async def passing_state(handler_, mode):
-        return {"mode": mode, "profile": "business-v1", "checks": {"all": True},
-                "management_ip": handler_.ip}
-
-    monkeypatch.setattr(mikrotik_business, "ensure_source", AsyncMock())
-    monkeypatch.setattr(mikrotik_business, "find_switch", fake_find)
-    monkeypatch.setattr(mikrotik_business.asyncio, "sleep", no_sleep)
-    monkeypatch.setattr(mikrotik_business, "read_state", passing_state)
-    return h, connected, lookups
-
-
-@pytest.mark.asyncio
-async def test_switch_apply_finds_new_lease_by_mac_and_serial(monkeypatch, tmp_path):
-    from provisioner.handlers import mikrotik_business
-    monkeypatch.setattr(mikrotik_business, "DISCOVERY_ROOT", tmp_path)
-    h, connected, lookups = _switch_handler(monkeypatch, ["SERIAL-A", "SERIAL-A"], ["192.168.10.37"])
-    state = await mikrotik_business.apply(h, "switch")
-    assert lookups == [("test0", {"aa:bb:cc:00:00:01"})]
-    assert connected == ["192.168.10.37"]
-    assert state["management_ip"] == "192.168.10.37"
-    assert h.ip == "192.168.10.37"
-    assert mikrotik_business._switch_file("test0").is_file()
 
 
 @pytest.mark.asyncio
@@ -309,25 +207,6 @@ async def test_switch_login_failure_does_not_target_router(monkeypatch):
     assert not await h.connect_network_mode()
     h.connect.assert_awaited_once()
     assert h.ip == "192.168.10.37"
-
-
-@pytest.mark.asyncio
-async def test_switch_apply_refuses_another_unit(monkeypatch):
-    from provisioner.handlers import mikrotik_business
-    h, connected, _ = _switch_handler(monkeypatch, ["SERIAL-A", "SERIAL-B"], ["192.168.10.37"])
-    with pytest.raises(ValueError):
-        await mikrotik_business.apply(h, "switch")
-    assert connected == ["192.168.10.37"]
-
-
-@pytest.mark.asyncio
-async def test_switch_apply_without_lease_fails_readback(monkeypatch):
-    from provisioner.handlers import mikrotik_business
-    h, connected, lookups = _switch_handler(monkeypatch, ["SERIAL-A"], [])
-    with pytest.raises(RuntimeError):
-        await mikrotik_business.apply(h, "switch")
-    assert connected == []
-    assert len(lookups) == 30
 
 
 def test_business_profile_rejects_other_firmware():
@@ -375,6 +254,7 @@ def test_management_discovery_uses_existing_isolated_source(ip):
 
 @pytest.mark.asyncio
 async def test_switch_reapply_refreshes_discovery_without_import(monkeypatch, tmp_path):
+    from types import SimpleNamespace
     from provisioner.handlers import mikrotik_business as business
 
     monkeypatch.setattr(business, "DISCOVERY_ROOT", tmp_path)
@@ -382,10 +262,10 @@ async def test_switch_reapply_refreshes_discovery_without_import(monkeypatch, tm
     before = state("switch")
     before.update(profile="business-v1", checks={"physical_ports": True})
     h.network_mode_state = AsyncMock(return_value=before)
-    h._run_command = AsyncMock(return_value="AA:BB:CC:00:00:01")
+    h._device_info = SimpleNamespace(mac_address="AA:BB:CC:00:00:01")
+    h._run_command = AsyncMock()
     assert await h.apply_network_mode("switch") == before
-    h._run_command.assert_awaited_once()
-    monkeypatch.setattr(business, "ensure_source", AsyncMock())
+    h._run_command.assert_not_awaited()
     replies = AsyncMock(return_value=[])
     monkeypatch.setattr(business, "_switch_replies", replies)
     assert await business.rediscover_switch("test0") is None
@@ -394,3 +274,17 @@ async def test_switch_reapply_refreshes_discovery_without_import(monkeypatch, tm
                             ("192.168.10.38", "aa:bb:cc:00:00:01")]
     with pytest.raises(ValueError, match="Multiple addresses"):
         await business.rediscover_switch("test0")
+
+
+@pytest.mark.asyncio
+async def test_direct_executor_rejects_unqualified_firmware_before_upload(monkeypatch):
+    from types import SimpleNamespace
+    from provisioner.handlers import mikrotik_business as business
+
+    h = handler()
+    h.get_info = AsyncMock(return_value=SimpleNamespace(
+        model="hEX S", hardware_version="arm", firmware_version="7.23.8", serial_number="TEST",
+    ))
+    monkeypatch.setattr(business, "ensure_source", AsyncMock())
+    with pytest.raises(ValueError, match="Unqualified"):
+        await business.apply(h, "switch")
