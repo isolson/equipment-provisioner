@@ -4,14 +4,14 @@
 
 `provisioner-web.service` reads its config from `/etc/provisioner/config.yaml` (set in the unit's `ExecStart`). The deploy script rsyncs the repo to `/opt/provisioner/`, which means **`/opt/provisioner/config.yaml` is NOT read at runtime**.
 
-When applying config changes:
+When applying config changes, keep `/etc/provisioner/config.yaml` root-only (`0600`) to match `provisioner/host_config.py`, because the file can hold host device credentials:
 
 ```bash
 unset SSH_AUTH_SOCK
-scp -i ~/.ssh/id_conductor -o IdentitiesOnly=yes config.yaml \
-    serveradmin@<host>:/tmp/cfg.new
-ssh -i ~/.ssh/id_conductor -o IdentitiesOnly=yes serveradmin@<host> \
-    'sudo -n install -o root -g root -m 0644 /tmp/cfg.new /etc/provisioner/config.yaml && \
+scp -i ~/.ssh/<deploy-key> -o IdentitiesOnly=yes config.yaml \
+    <user>@<host-ip>:/tmp/cfg.new
+ssh -i ~/.ssh/<deploy-key> -o IdentitiesOnly=yes <user>@<host-ip> \
+    'sudo -n install -o root -g root -m 0600 /tmp/cfg.new /etc/provisioner/config.yaml && \
      rm /tmp/cfg.new && sudo -n systemctl restart provisioner-web'
 ```
 

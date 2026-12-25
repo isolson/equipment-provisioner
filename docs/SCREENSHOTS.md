@@ -100,12 +100,7 @@ This document specifies what screenshots are needed for the README and what they
 
 **How to capture:**
 1. Navigate to `http://192.168.88.10:8080/firmware`
-2. If no downloads in progress, manually trigger one via API:
-   ```bash
-   curl -X POST http://192.168.88.10:8080/api/firmware/download \
-     -H "Content-Type: application/json" \
-     -d '{"vendor": "cambium", "model": "force_300_25"}'
-   ```
+2. If no downloads in progress, trigger an update check or download from the `/firmware` UI or via `POST /api/firmware/download-update` (see [API.md](API.md)).
 3. Screenshot the full page
 
 ---
@@ -155,8 +150,8 @@ This document specifies what screenshots are needed for the README and what they
 ### 8. `docs/screenshots/touchscreen-view.png`
 
 **What to capture:**
-- Photo (not screenshot) of the provisioner running on a 7" Pi touchscreen
-- Shows the physical hardware setup (Pi + touchscreen + switch)
+- Photo (not screenshot) of the provisioner running on a kiosk touchscreen
+- Shows the physical hardware setup (host + touchscreen + switch)
 
 ### 9. `docs/screenshots/websocket-live-update.gif`
 

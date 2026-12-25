@@ -1,6 +1,6 @@
 # Epic: Config Resolution & Provisioning Profiles
 
-> Status: Proposed · Tracking: issue #112 · Stories: #113–#120 · Prerequisite: epic #69 Phase 1 (`docs/epic-vendor-isolation-refactor.md`)
+> Status: Partially implemented (R0 design, R1 role overlays, and R3 snapshot store merged; Python floor is now 3.11) · Tracking: issue #112 · Stories: #113–#120 · Prerequisite: epic #69 Phase 1 (`docs/epic-vendor-isolation-refactor.md`)
 
 ## Goal
 

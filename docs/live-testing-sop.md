@@ -55,8 +55,8 @@ without a completed full test run.
 Record the host state:
 
 ```bash
-ssh -i ~/.ssh/id_conductor -o IdentitiesOnly=yes \
-  serveradmin@192.168.10.50 \
+ssh -i ~/.ssh/<deploy-key> -o IdentitiesOnly=yes \
+  <user>@<host-ip> \
   'cat /opt/provisioner/.deployed-rev; \
    systemctl is-active provisioner-web; \
    curl -sS -m 5 -o /dev/null -w "%{http_code}\n" \
@@ -108,8 +108,8 @@ Stop if the deploy health check fails. Use the rollback procedure in section 7.
 Confirm the deployed revision and service health:
 
 ```bash
-ssh -i ~/.ssh/id_conductor -o IdentitiesOnly=yes \
-  serveradmin@192.168.10.50 \
+ssh -i ~/.ssh/<deploy-key> -o IdentitiesOnly=yes \
+  <user>@<host-ip> \
   'cat /opt/provisioner/.deployed-rev; \
    systemctl is-active provisioner-web; \
    curl -sS http://127.0.0.1:8080/health'
@@ -119,7 +119,7 @@ Confirm detection and login from the dashboard. Then start one provisioning
 job through the dashboard, or send a request without credential fields:
 
 ```bash
-curl -sS -X POST http://192.168.10.50:8080/api/provision \
+curl -sS -X POST http://<host-ip>:8080/api/provision \
   -H 'Content-Type: application/json' \
   --data '{"port_number":4,"skip_firmware":true}'
 ```

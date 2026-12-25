@@ -62,7 +62,7 @@ template before using any export as a new-deployment default.
 - TNS-100 is legacy/end-of-life for this deployment program. Preserve historical
   evidence, but exclude it from the new-deployment validation queue.
 
-## Current access gaps
+## Historical access handoff (2026-09-09)
 
 Downloads enumeration was denied by macOS. The user subsequently uploaded seven
 HARs and seven Tachyon TAR exports. All 14 are now privately staged, hash-verified,

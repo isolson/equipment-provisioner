@@ -59,20 +59,29 @@ of that transition are recorded as `success`.
 
 The Cambium records are under
 [`cambium/ePMP_4518/5.11.1/`](cambium/ePMP_4518/5.11.1/),
-[`cambium/ePMP_4616/5.11.1/`](cambium/ePMP_4616/5.11.1/), and
-[`cambium/Force_300-25/5.11.1/`](cambium/Force_300-25/5.11.1/). Each holds a
-known-good SM export fixture. Their values prove the SM role set
+[`cambium/ePMP_4616/5.11.1/`](cambium/ePMP_4616/5.11.1/),
+[`cambium/Force_300-25/5.11.1/`](cambium/Force_300-25/5.11.1/), and
+[`cambium/ePMP_4600/5.10.4/`](cambium/ePMP_4600/5.10.4/) (field AP role witness).
+The three 5.11.1 records hold known-good SM export fixtures. Their values prove the SM role set
 (`wirelessInterfaceMode`, `wirelessInterfacePTPMode`,
 `wirelessInterfaceProtocolMode`) and show that antenna gain, minimum antenna
 gain, GPS USB priority, and the second PTP mode field vary per unit, so those
-are device defaults. The 4518 record also carries the factory no-config
-fixture. No bench transition is recorded yet.
+are device defaults. The 4518 and 4616 records also carry factory no-config
+fixtures. No Cambium bench transition is recorded yet.
 
 The current Tachyon records are under
-[`tachyon/TNA-303L-65/1.15.1-rev-8541/`](tachyon/TNA-303L-65/1.15.1-rev-8541/)
-and [`tachyon/TNA-301/1.15.1-rev-55177/`](tachyon/TNA-301/1.15.1-rev-55177/).
-Their redacted indexes are usable in checkout. The secure raw sets are
-incomplete until the exact pre-first-apply no-config backups exist.
+[`tachyon/TNA-303L-65/1.15.1-rev-8541/`](tachyon/TNA-303L-65/1.15.1-rev-8541/),
+[`tachyon/TNA-303L-65/1.12.4/`](tachyon/TNA-303L-65/1.12.4/) (pre-migration schema witness),
+[`tachyon/TNA-303L-65/unknown/`](tachyon/TNA-303L-65/unknown/) (customer-network PTP reference), and
+[`tachyon/TNA-301/1.15.1-rev-55177/`](tachyon/TNA-301/1.15.1-rev-55177/).
+Their redacted indexes are usable in checkout. The secure raw set for
+`TNA-301/1.15.1-rev-55177` is incomplete until the exact pre-first-apply
+no-config backup exists.
+
+The MikroTik and Teltonika records are under
+[`mikrotik/hEX_S/7.23.5/`](mikrotik/hEX_S/7.23.5/) (business wired modes; `router<->switch` transitions recorded),
+[`mikrotik/GPEN21/2.21/`](mikrotik/GPEN21/2.21/) (SwOS Lite bench notes), and
+[`teltonika/TSW202/TSW2_R_00.01.10.4/`](teltonika/TSW202/TSW2_R_00.01.10.4/) (business-switch bench tool).
 
 The TNA-301 record is AP process evidence. It is tower/customer-specific and
 is not a reusable template. TNA-302 shares its family but normally uses an SM

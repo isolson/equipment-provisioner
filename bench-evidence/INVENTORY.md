@@ -1,4 +1,4 @@
-# Capture inventory and gaps (2026-09-02)
+# Capture inventory and gaps (updated 2026-11-18; initial catalog 2026-09-02)
 
 - Teltonika TSW202 TSW2_R_00.01.10.4: record added 2026-11-18. Factory backup is from 10.1 before the first write; run 1 disconnected at NTP, and the idempotent re-run passed the hardening, VLAN, management move, and two read-backs. Production login, RADIUS, SNMP polling, PoE load test, and physical power cycle are not claimed.
 - MikroTik GPEN21 SwOS Lite 2.21: record added 2026-11-18. Factory page captures are from 2.17; the device backup was empty. Known-good page captures are empty because the unit was off the bench at export time.
@@ -38,7 +38,7 @@ Firmware images on hand for this family: `tna-303l-1.15.0-r8516`, `-r8520`,
 | TNA-303X `20260310`, `20260825.123627` | sta | 1.12.x | Pre-migration history. |
 | tn-110-prs `20260325` (ap), `20260825.123311` (sta) | mixed | 1.12.x | Pre-migration history. |
 | tns-100 `20260409`, `20260517`, `20260727` | switch | 1.12.x | History. The tracked `tns-100.json` had a community string removed on 2026-09-02. |
-| `config-100-66-52-*.tar` (manager 1.3.1) | ap / switch | 1.12.x | Deployed-unit exports. History. |
+| `config-<redacted-ip>-*.tar` (manager 1.3.1) | ap / switch | 1.12.x | Deployed-unit exports. History. |
 
 Tracked templates `TNA-301-302/*` and `TNA-303X/*` are pre-1.15 shape with no
 profile list. Re-check against a post-migration export per family.
@@ -48,16 +48,16 @@ profile list. Re-check against a post-migration export per family.
 | File | Model, firmware, role | Class |
 | --- | --- | --- |
 | `epmp-backup-goodconfig.json` | 4518, 5.11.1, SM | Good. Known-good fixture (record). |
-| `ePMP-Backup-F4518_77fe98-*.json` | 4518, 5.10.4 factory | Good. No-config fixture (record). |
+| `ePMP-Backup-F4518_<redacted>-*.json` | 4518, 5.10.4 factory | Good. No-config fixture (record). |
 | `epmp-backup-BADCONFIG-apBAD.json` | 4518, 5.11.1, AP pattern | Failure witness (record, raw only). |
 | `cambium4518.upgraderesetconfig.har` | 4518, 5.10.4 to 5.11.1 | Good. `workflow.har` (record). |
 | `ePMP-Backup-tw32a-tw18-*.json` | 4616, 5.11.1, SM | Good. Known-good fixture (record). |
 | `ePMP-Backup-F300-25_*.json`, `cambiumf325-reset-config-upgrade.har`, `cambium_169.254.1.1_5.11.1dualbanktestsuccess.har` | Force 300-25, 5.11.1 | Good. Record (role witness). |
 | `ePMP-Backup-f4625-sm-*.json` | 4625, 5.11.1, SM | Good SM export. **No record yet.** Second PTP mode field reads 1 here. |
-| `ePMP-Backup-2598358-*.json` (2026-09-02) | 5.11.1, SM, 18 dBi, scan mask 19 | Good SM field export, model not in the file (18 dBi = 4518 class). No record. |
-| `ePMP-Backup-2351207-*.json`, `1604647-*.txt`, `ePMP-Backup-1686194-*.json` | 5.10.x to 5.11.1, SM | Field SM exports, customer-named. History only. |
+| `ePMP-Backup-<redacted-id>-*.json` (2026-09-02) | 5.11.1, SM, 18 dBi, scan mask 19 | Good SM field export, model not in the file (18 dBi = 4518 class). No record. |
+| `ePMP-Backup-<redacted-customer>-*.{json,txt}` | 5.10.x to 5.11.1, SM | Field SM exports, customer-named. History only. |
 | `tw32-tw18-PTPa-*.txt`, `tw32-tw18-PTPb-*.txt`, `tw18-tw17-PTPa-*.txt` | PTP pair (4625 / 4616), 5.11.1 | PTP link profiles for the mode workflow. Not SM evidence. |
-| `EAGLES_3`, `SHADY_1`, `Sector_60`, `tw01-ap-000`, `Code/*ap01` | AP exports | AP process evidence, tower-specific. |
+| Field tower/sector AP exports (raw only) | AP exports | AP process evidence, tower-specific. |
 | `ePMP-Tech-Support-*.zip` (Feb to Mar) | various | Vendor support bundles. Not evidence. |
 | `169.254.1.1_Archive [26-08-24].har` | unknown device | Unclassified capture. Summarize before use. |
 
@@ -90,7 +90,7 @@ Runbook: `docs/EVIDENCE_RUNBOOK.md`. Flow: `docs/EVIDENCE_CONTRIBUTING.md`.
 | Record | NC | UP | CA | KG | SUM | FIX | TR | Next step |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Cambium ePMP 4518 5.11.1 | done | done (in workflow.har) | done (in workflow.har) | done | done | done | open | Provision the factory unit on the bench after the endpoint fix; diff read-back against the no-config fixture; record `fresh->sm`. |
-| Cambium ePMP 4616 5.11.1 | open | open | open | done | open | done (known-good) | open | Reset one 4616 with the laptop capture; export before and after; upload 5.11.1 twice. |
+| Cambium ePMP 4616 5.11.1 | done (in capture) | done (in capture) | open (hand UI config) | done | done | done (known-good + no-config) | open | Provision one 4616 with the baseline via `config_import` and upload 5.11.1 twice; record `fresh->sm`. |
 | Cambium ePMP 4625 5.11.1 | open | open | open | done (export on hand) | open | open | open | Create the record from the export; then a laptop capture as for the 4616. |
 | Cambium Force 300-25 5.11.1 | open | done | done (reset.har) | done (role witness) | done | done | open | Provision one unit with our baseline and export it (baseline witness); export a factory unit. |
 | Cambium ePMP 3K baseline | open | done | done | role witness only | done | done | open | Same as the Force 300-25 row; the 3K template stays unqualified until then. |
@@ -101,4 +101,7 @@ Runbook: `docs/EVIDENCE_RUNBOOK.md`. Flow: `docs/EVIDENCE_CONTRIBUTING.md`.
 | Tachyon TNA-302, TNA-305X, TNA-305A, TNS-100 | open | open | open | open | open | open | open | Out of scope until a unit is on the bench. |
 | Ubiquiti Wave Nano | open | done (in workflow.har) | done (VLAN not proven) | open | done | done (structure only) | open | Export before and after; capture the VLAN 12 transition with the reconnect. |
 | Tarana G1 | open | open | open | n/a (operator id only) | open | open | open | Capture one operator-id apply and upgrade. |
-| MikroTik | n/a | open | open (`.rsc` import) | open | open | open | open | Capture one netinstall and one `.rsc` import run. |
+| MikroTik hEX S 7.23.5 (wired modes) | n/a | done (RouterOS + RouterBOOT) | done (SSH/SFTP profiles) | done (role readbacks) | done | done | done (`router<->switch`) | Complete remaining WAN, upstream, syslog/NTP, login, and power-cycle acceptance. |
+| MikroTik GPEN21 SwOS Lite 2.21 | done (2.17 pages) | done (2.17 -> 2.21) | done (SwOS HTTP) | open (unit off bench) | done | done | open | Capture known-good pages, production login, SFP/PoE load, and power-cycle checks. |
+| MikroTik (Netinstall / fleet `.rsc`) | n/a | open | open (`.rsc` import) | open | open | open | open | Capture one netinstall and one `.rsc` import run. |
+| Teltonika TSW202 TSW2_R_00.01.10.4 | done (10.1 backup) | done (10.1 -> 10.4) | done (bench tool) | done (two read-backs) | done | done | open | Complete production login, RADIUS, SNMP polling, PoE load, and power-cycle checks. |

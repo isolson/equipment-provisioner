@@ -8,7 +8,7 @@ feature-branch deploy, hardware test, and rollback.
 The host records what's deployed in `/opt/provisioner/.deployed-rev` (`<sha>[-dirty] <branch> <utc-timestamp>`, written by deploy.sh):
 
 ```bash
-ssh serveradmin@192.168.10.50 cat /opt/provisioner/.deployed-rev
+ssh <user>@<host-ip> cat /opt/provisioner/.deployed-rev
 ```
 
 ## The production contract
@@ -34,7 +34,7 @@ After a refactor phase merges to `main` (see `docs/epic-vendor-isolation-refacto
 
 1. `systemctl is-active provisioner-web` is `active`; `journalctl -u provisioner-web --since -5min` has no tracebacks (catches the boot-crash class from missed registry sites).
 2. Kiosk touchscreen renders the port grid; `curl -s localhost:8080/health` returns 200 and `curl -s localhost:8080/api/ports` returns the port array. (Root-level liveness is `/health`; the port/status API is under `/api/`.)
-3. `curl -s localhost:8080/setup/readiness` returns OK; setup UI loads.
+3. `curl -s localhost:8080/api/setup/readiness` returns OK; setup UI loads.
 4. Plug in one on-hand device → detection badge appears with the correct vendor.
 5. Run one full provisioning cycle to COMPLETE.
 

@@ -1,5 +1,7 @@
 # AP Configuration Selection Feature - Implementation Plan
 
+> **Status: Historical / superseded implementation plan.** Mode configuration was implemented in `provisioner/mode_config.py` and `POST /api/ports/{port_number}/apply-mode` (including **Restore SM config**). See [API.md](API.md) and [Provisioning North Star](PROVISIONING_NORTH_STAR.md) for current behavior.
+
 > **Production qualification:** The repository contains AP/PTP templates and
 > an application path, but no vendor/mode is currently declared qualified.
 > The kiosk and API keep these options disabled until Phase 4 hardware testing

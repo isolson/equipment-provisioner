@@ -18,7 +18,7 @@ no_config_backup: captured
 no_config_firmware: 5.10.4
 no_config_unit: unit-4518-b
 raw_files:
-  no-config.device-backup.json: "ePMP-Backup-F4518_77fe98-*.json, factory export at 5.10.4 after only the forced first-boot admin password and WPA2 key (secure bench directory only)"
+  no-config.device-backup.json: "ePMP-Backup-F4518_<redacted>-*.json, factory export at 5.10.4 after only the forced first-boot admin password and WPA2 key (secure bench directory only)"
   workflow.har: "cambium4518.upgraderesetconfig.har, captured 2026-09-02 from a laptop at 169.254.1.1 (secure bench directory only)"
   known-good.device-backup.json: "epmp-backup-goodconfig.json (secure bench directory only)"
   bad-ap-pattern.device-backup.json: "epmp-backup-BADCONFIG-apBAD.json, the failure witness (secure bench directory only)"

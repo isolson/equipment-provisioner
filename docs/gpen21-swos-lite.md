@@ -37,8 +37,8 @@ SNMP off, and management static at `192.168.10.{1+unit}`, reachable only on
 VLAN 10. Write order was `vlan.b`, `fwd.b`, `snmp.b`, then `sys.b`; the
 management address change drops the connection.
 
-Identity is limited to 15 characters. `th.echoshores.sw03` was truncated, so
-the tested identity was `echoshores.sw03`. SwOS Lite has no default gateway
+Identity is limited to 15 characters. Longer `th.<site>.sw03` names are
+truncated, so the tested identity used the shorter `<site>.sw03` form. SwOS Lite has no default gateway
 setting; the switch answers only hosts on its `192.168.10.0/24` LAN. Reach it
 from the site LAN or router. PoE out “auto on” powers 802.3af/at devices;
 “force on” is for passive-PoE devices only and can damage other devices.
@@ -60,8 +60,8 @@ the TSW202 tool does.
 
 ## Bench run — 2026-11-18
 
-Echo Shores “house on the hill” fiber-to-AP unit, serial `HM60B1Z8SJN`, used
-identity `echoshores.sw03` at `192.168.10.4`. SwOS Lite upgraded from 2.17 to
+Bench fiber-to-AP unit (serial redacted) used a truncated 15-character site
+identity at `192.168.10.4`. SwOS Lite upgraded from 2.17 to
 2.21; PoE out was set to force on for the passive-PoE AP. Read-back passed
 9/9 before and after reboot. The admin password remains factory blank.
 Production login is a separate step in issue #207, slice 4.
