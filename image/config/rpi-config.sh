@@ -22,21 +22,26 @@ if [[ -n "${PROVISIONER_PI_PASSWORD_HASH:-}" ]]; then
     printf 'pi:%s\n' "${PROVISIONER_PI_PASSWORD_HASH}" > "${BOOT_DIR}/userconf.txt"
     chmod 600 "${BOOT_DIR}/userconf.txt"
     log_info "Initial user password hash written from build environment"
+elif [[ -n "${PROVISIONER_SSH_PUBKEY:-}" ]]; then
+    # Create the key-only account with an unusable password.
+    printf 'pi:*\n' > "${BOOT_DIR}/userconf.txt"
+    chmod 600 "${BOOT_DIR}/userconf.txt"
 else
-    log_info "No build-time password hash set; configure SSH key via PROVISIONER_SSH_PUBKEY or console login"
+    log_info "No build-time password hash set; configure a console login"
 fi
 
 if [[ -n "${PROVISIONER_SSH_PUBKEY:-}" ]]; then
-    install -d -m 700 "${ROOTFS}/home/pi/.ssh"
-    printf '%s\n' "${PROVISIONER_SSH_PUBKEY}" > "${ROOTFS}/home/pi/.ssh/authorized_keys"
-    chmod 600 "${ROOTFS}/home/pi/.ssh/authorized_keys"
-    chroot "$ROOTFS" chown -R pi:pi /home/pi/.ssh 2>/dev/null || true
+    # sshd reads this public key as pi after first-boot account creation.
+    install -d -m 755 "${ROOTFS}/etc/ssh/authorized_keys"
+    printf '%s\n' "${PROVISIONER_SSH_PUBKEY}" > "${ROOTFS}/etc/ssh/authorized_keys/pi"
+    chmod 644 "${ROOTFS}/etc/ssh/authorized_keys/pi"
     log_info "Authorized SSH key installed for pi"
 fi
 
 # Enforce key-based SSH authentication on built images.
 install -d -m 755 "${ROOTFS}/etc/ssh/sshd_config.d"
 cat > "${ROOTFS}/etc/ssh/sshd_config.d/90-provisioner-hardening.conf" << 'EOF'
+AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2 /etc/ssh/authorized_keys/%u
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password

@@ -115,7 +115,7 @@ def create_app(
                 )
 
         api_token, webhook_token, allow_loopback, switch_ip = resolve_web_security(request.app)
-        if path != "/health" and not path.startswith("/static/"):
+        if path == "/api" or path.startswith("/api/"):
             is_local = allow_loopback and is_loopback_host(client_host)
             if path == "/api/switch/port-event" and method == "POST":
                 provided_webhook = (request.headers.get("x-webhook-token") or "").strip()

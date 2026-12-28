@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import aiohttp
 import yaml
@@ -25,6 +25,7 @@ from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Reque
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
+from yarl import URL
 
 from ..config_assets import (
     ConfigAsset,
@@ -1596,43 +1597,44 @@ def _write_file_private(path: Path, content: bytes, mode: int = 0o600) -> None:
         raise
 
 
-def _validate_firmware_download_url(url: str) -> str:
-    """Validate firmware download URLs against non-HTTPS schemes and internal targets."""
-    parsed = urlparse((url or "").strip())
-    if parsed.scheme != "https":
+def _require_public_firmware_address(address: str) -> None:
+    ip = ipaddress.ip_address(address)
+    if not ip.is_global or ip.is_multicast or ip.is_reserved:
+        raise HTTPException(
+            status_code=400,
+            detail="Firmware download host resolves to a non-public address",
+        )
+
+
+class _FirmwareResolver(aiohttp.ThreadedResolver):
+    """Check the exact addresses the connector will use."""
+
+    async def resolve(self, host: str, port: int = 0, family=socket.AF_INET):
+        results = await super().resolve(host, port, family)
+        for result in results:
+            _require_public_firmware_address(result["host"])
+        return results
+
+
+def _validate_firmware_download_url(value: str, base: URL | None = None) -> URL:
+    try:
+        url = URL(value.strip())
+        if base is not None:
+            url = base.join(url)
+        # aiohttp skips the resolver for IP literals.
+        if aiohttp.helpers.is_ip_address(url.raw_host):
+            _require_public_firmware_address(url.raw_host)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid firmware URL") from exc
+
+    if url.scheme != "https":
         raise HTTPException(status_code=400, detail="Only https:// firmware URLs are allowed")
-    if parsed.username or parsed.password:
+    if url.user is not None or url.password is not None:
         raise HTTPException(status_code=400, detail="Credentials in firmware URL are not allowed")
-    hostname = parsed.hostname
-    if not hostname:
+    if not url.raw_host:
         raise HTTPException(status_code=400, detail="Invalid firmware URL hostname")
 
-    port = parsed.port or 443
-    try:
-        addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
-        raise HTTPException(status_code=400, detail=f"Could not resolve host: {hostname}") from exc
-
-    if not addr_infos:
-        raise HTTPException(status_code=400, detail=f"Could not resolve host: {hostname}")
-
-    for _family, _socktype, _proto, _canonname, sockaddr in addr_infos:
-        ip_obj = ipaddress.ip_address(sockaddr[0])
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-            or not ip_obj.is_global
-        ):
-            raise HTTPException(
-                status_code=400,
-                detail="Firmware download host resolves to a non-public address",
-            )
-
-    return parsed.geturl()
+    return url
 
 
 def _sanitize_filename(filename: str) -> str:
@@ -1999,7 +2001,7 @@ async def download_firmware_from_url(
     # Determine filename from URL if not provided
     filename = body.filename
     if not filename:
-        filename = current_url.split('/')[-1].split('?')[0]
+        filename = current_url.raw_name
         if not filename:
             raise HTTPException(status_code=400, detail="Could not determine filename from URL")
 
@@ -2016,7 +2018,8 @@ async def download_firmware_from_url(
 
     try:
         hasher = hashlib.sha256()
-        async with aiohttp.ClientSession() as session:
+        connector = aiohttp.TCPConnector(resolver=_FirmwareResolver())
+        async with aiohttp.ClientSession(connector=connector) as session:
             for _hop in range(MAX_FIRMWARE_REDIRECTS + 1):
                 async with session.get(
                     current_url,
@@ -2027,7 +2030,7 @@ async def download_firmware_from_url(
                         location = response.headers.get("Location")
                         if not location:
                             raise HTTPException(status_code=400, detail="Redirect missing Location header")
-                        current_url = _validate_firmware_download_url(urljoin(current_url, location))
+                        current_url = _validate_firmware_download_url(location, current_url)
                         continue
                     if response.status != 200:
                         raise HTTPException(

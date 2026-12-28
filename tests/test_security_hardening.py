@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import stat
 import subprocess
 import tarfile
@@ -202,6 +203,9 @@ def test_optional_api_and_webhook_token_enforcement(tmp_path):
         webhook_token="secret-webhook-token",
     )
 
+    for page in ("/", "/setup", "/firmware", "/files", "/network-modes"):
+        assert client.get(page).status_code == 200
+
     # Health check stays public for systemd/health monitoring.
     assert client.get("/health").status_code == 200
 
@@ -236,6 +240,8 @@ def test_optional_api_and_webhook_token_enforcement(tmp_path):
         "https://127.0.0.1/fw.bin",
         "https://169.254.169.254/latest/meta-data/",
         "https://10.0.0.1/fw.bin",
+        "https://[::1]/fw.bin",
+        "https://127.1/fw.bin",
         "https://user:pass@example.com/fw.bin",
     ],
 )
@@ -246,6 +252,25 @@ def test_firmware_url_rejects_unsafe_schemes_and_private_hosts(tmp_path, bad_url
         json={"device_type": "cambium", "url": bad_url},
     )
     assert response.status_code == 400
+
+
+def test_firmware_connector_rejects_mixed_dns_answers(tmp_path, monkeypatch):
+    client, _, _ = _make_client(tmp_path)
+
+    def resolve(host, port, *args, **kwargs):
+        assert host == "firmware.example"
+        return [
+            (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", (ip, port))
+            for ip in ("8.8.8.8", "169.254.169.254")
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    response = client.post(
+        "/api/firmware/url",
+        json={"device_type": "cambium", "url": "https://firmware.example/fw.bin"},
+    )
+    assert response.status_code == 400
+    assert "non-public address" in response.json()["detail"]
 
 
 def test_switch_configure_rejects_non_ipv4_and_invalid_username(tmp_path):
@@ -427,6 +452,37 @@ def test_web_templates_escape_untrusted_fields():
     assert ".replace(/\"/g, '&quot;')" in files_html
     assert ".replace(/\"/g, '&quot;')" in firmware_html
     assert 'id="bundle-export-system"' not in setup_html
+
+
+def test_pi_key_install_before_account_creation(tmp_path):
+    (tmp_path / "etc").mkdir()
+    (tmp_path / "boot").mkdir()
+    subprocess.run(
+        [
+            "bash",
+            "-ec",
+            """
+        log_info() { :; }
+        chroot() { return 1; }
+        ROOTFS=$1
+        BOOT_DIR=$1/boot
+        KIOSK=false
+        PROVISIONER_SSH_PUBKEY=fixture
+        unset PROVISIONER_PI_PASSWORD_HASH
+        source image/config/rpi-config.sh
+            """,
+            "bash",
+            str(tmp_path),
+        ],
+        cwd=ROOT,
+        check=True,
+    )
+    assert (tmp_path / "boot/userconf.txt").read_text() == "pi:*\n"
+    key = tmp_path / "etc/ssh/authorized_keys/pi"
+    assert key.read_text() == "fixture\n"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o644
+    config = tmp_path / "etc/ssh/sshd_config.d/90-provisioner-hardening.conf"
+    assert "/etc/ssh/authorized_keys/%u" in config.read_text()
 
 
 def test_scripts_avoid_eval_setcap_and_hardcoded_image_passwords():
