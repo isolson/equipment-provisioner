@@ -2124,15 +2124,12 @@ class CambiumHandler(BaseHandler):
                 "-X", "POST",
                 "-F", "skipIllegal=1",
                 "-F", f"image=@{import_path};type=application/json",
-                config_import_url,
             ]
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, stderr = await self._run_curl_with_stdin_config(
+                cmd,
+                config_import_url,
             )
-            stdout, stderr = await proc.communicate()
 
             if proc.returncode != 0:
                 logger.error(
@@ -2222,16 +2219,13 @@ class CambiumHandler(BaseHandler):
                 "-b", self._cookie_file,
                 "-X", "POST",
                 "-H", "Content-Type: application/x-www-form-urlencoded",
-                "-d", "act=status&applyStatusNeeded=true&debug=true",
-                get_param_url,
             ]
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, stderr = await self._run_curl_with_stdin_config(
+                cmd,
+                get_param_url,
+                form_data="act=status&applyStatusNeeded=true&debug=true",
             )
-            stdout, stderr = await proc.communicate()
 
             if proc.returncode == 0:
                 try:
@@ -2514,17 +2508,16 @@ class CambiumHandler(BaseHandler):
             # POST config to flashops
             url = f"{self._base_url}/cgi-bin/luci/;stok={stok}/admin/system/flashops"
 
-            proc = await asyncio.create_subprocess_exec(
-                "curl", "-s", "-k", "-m", "60",
-                "--interface", self.interface,
-                "-X", "POST",
-                "-F", f"archive=@{config_path}",
-                "-F", "restore=Upload archive...",
+            proc, stdout, stderr = await self._run_curl_with_stdin_config(
+                [
+                    "curl", "-s", "-k", "-m", "60",
+                    "--interface", self.interface,
+                    "-X", "POST",
+                    "-F", f"archive=@{config_path}",
+                    "-F", "restore=Upload archive...",
+                ],
                 url,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await proc.communicate()
 
             if proc.returncode == 0:
                 response = stdout.decode("utf-8", errors="ignore")
@@ -3111,14 +3104,8 @@ class CambiumHandler(BaseHandler):
                 ]
                 if cookie_file:
                     curl_args.extend(["-b", cookie_file])
-                curl_args.append(url)
 
-                proc = await asyncio.create_subprocess_exec(
-                    *curl_args,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                stdout, _ = await proc.communicate()
+                proc, stdout, _ = await self._run_curl_with_stdin_config(curl_args, url)
 
                 if proc.returncode != 0:
                     observation = ("curl_exit", proc.returncode)
@@ -3206,6 +3193,7 @@ class CambiumHandler(BaseHandler):
         curl_args: list,
         url: str,
         form_data: Optional[str] = None,
+        timeout: Optional[float] = None,
     ):
         """Run curl without putting a session URL or form secret in argv."""
         def config_value(value: str) -> str:
@@ -3230,7 +3218,10 @@ class CambiumHandler(BaseHandler):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        stdout, stderr = await proc.communicate(config_input)
+        if timeout is not None:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(config_input), timeout=timeout)
+        else:
+            stdout, stderr = await proc.communicate(config_input)
         return proc, stdout, stderr
 
     @staticmethod
@@ -3292,13 +3283,7 @@ class CambiumHandler(BaseHandler):
                 ]
                 if self._cookie_file:
                     cmd.extend(["-b", self._cookie_file])
-                cmd.append(url)
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                stdout, _ = await proc.communicate()
+                proc, stdout, _ = await self._run_curl_with_stdin_config(cmd, url)
 
                 if stdout:
                     text = stdout.decode()
@@ -3411,23 +3396,20 @@ class CambiumHandler(BaseHandler):
                 ]
                 if self._cookie_file:
                     curl_args.extend(["-b", self._cookie_file])
-                curl_args.append(url)
 
-                proc = await asyncio.create_subprocess_exec(
-                    *curl_args,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
+                safe_url = re.sub(r";stok=[^/]+", ";stok=***", url)
                 try:
-                    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+                    _proc, stdout, _stderr = await self._run_curl_with_stdin_config(
+                        curl_args, url, timeout=10
+                    )
                     if stdout:
                         resp = stdout.decode("utf-8", errors="ignore")
-                        logger.info(f"Bare reboot response from {url}: {resp[:200]}")
+                        logger.info(f"Bare reboot response from {safe_url}: {resp[:200]}")
                         if '"success":1' in resp or "success" in resp.lower():
-                            logger.info(f"Bare reboot succeeded via {url}")
+                            logger.info(f"Bare reboot succeeded via {safe_url}")
                             return
                 except asyncio.TimeoutError:
-                    logger.info(f"Bare reboot request timed out for {url} (device may be rebooting)")
+                    logger.info(f"Bare reboot request timed out for {safe_url} (device may be rebooting)")
                     return
             except Exception as e:
                 logger.debug(f"Bare reboot attempt failed for {url}: {e}")
@@ -3506,15 +3488,11 @@ class CambiumHandler(BaseHandler):
                 curl_args.extend(["-b", self._cookie_file])
             elif cookie_path:
                 curl_args.extend(["-b", cookie_path])
-            curl_args.append(url)
 
-            proc = await asyncio.create_subprocess_exec(
-                *curl_args,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
             try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+                _proc, stdout, _stderr = await self._run_curl_with_stdin_config(
+                    curl_args, url, timeout=10
+                )
                 if stdout:
                     response = stdout.decode("utf-8", errors="ignore")
                     logger.info(f"Reboot response: {response[:200]}")

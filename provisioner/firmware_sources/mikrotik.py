@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -13,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 LATEST_VERSION_URL = "https://upgrade.mikrotik.com/routeros/NEWESTa7.{channel}"
 DOWNLOAD_URL = "https://download.mikrotik.com/routeros/{version}/{filename}"
+_SAFE_VERSION_RE = re.compile(r"^[0-9][0-9A-Za-z._-]*$")
 
 
 class MikrotikFirmwareSource(BaseFirmwareSource):
@@ -208,6 +210,9 @@ class MikrotikFirmwareSource(BaseFirmwareSource):
             return None, None
 
         version = tokens[0].strip()
+        if not _SAFE_VERSION_RE.fullmatch(version) or ".." in version:
+            logger.warning("Rejecting unsafe MikroTik version token: %r", version)
+            return None, None
         release_date = None
         if len(tokens) > 1:
             try:
