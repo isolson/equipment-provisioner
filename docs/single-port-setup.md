@@ -55,7 +55,7 @@ procedure.
 ## Software prerequisites
 
 - Same provisioner package as the multi-port deployment (`/opt/provisioner`).
-- Same systemd units (`provisioner.service`, `provisioner-web.service`).
+- Same systemd unit (`provisioner-web.service`). Do **not** enable `provisioner.service` alongside `provisioner-web.service` — `provisioner-web.service` already runs the full provisioner loop, and running both causes duplicate BOOTP listeners and racing Netinstall runs (see [Companion services](KIOSK_ARCHITECTURE--companion-services.md)).
 - `netinstall-cli` at `/opt/provisioner/tools/netinstall-cli` for MikroTik
   flashing (already required by the multi-port deployment; same binary).
 
@@ -63,10 +63,10 @@ procedure.
 
 1. Deploy the provisioner code as usual (`./scripts/deploy.sh`).
 2. Copy `configs/thinkpad-single-port.yaml` to `/etc/provisioner/config.yaml`
-   on the laptop.
+   on the laptop (root-owned, mode `0600`).
 3. Edit `network.interface` to match the wired interface name on this host
    (check with `ip -br link` — typically `enp0s31f6`, `enxXXXXXX`, or similar).
-4. Restart: `sudo systemctl restart provisioner provisioner-web`.
+4. Ensure `provisioner.service` is stopped/disabled, then restart: `sudo systemctl restart provisioner-web`.
 
 ## NetworkManager / routing
 
@@ -141,7 +141,7 @@ conflicting service before retrying.
 interface has the right source IP for that vendor. `ip -br addr show <iface>`
 should list `169.254.1.2/16`, `169.254.100.2/24`, `192.168.1.2/24`,
 `192.168.88.11/32`. If they're missing, the provisioner's startup setup
-silently failed — check the service log (`journalctl -u provisioner`) and
+silently failed — check the service log (`journalctl -u provisioner-web`) and
 confirm the service has `CAP_NET_ADMIN`.
 
 **Wifi captive portal**: at customer sites, the wifi may require captive-portal

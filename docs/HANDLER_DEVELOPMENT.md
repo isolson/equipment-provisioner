@@ -19,13 +19,15 @@ firmware behavior, and bench recovery notes.
 
 ```
 provisioner/handlers/
-├── base.py          # Base class with provisioning orchestration + property defaults
-├── cambium.py       # Cambium Networks (ePMP, Force)
-├── mikrotik.py      # MikroTik RouterOS (SSH-based)
-├── tachyon.py       # Tachyon Networks (TNA APs)
-├── tarana.py        # Tarana Wireless (gRPC-web)
-├── ubiquiti.py      # Ubiquiti (Wave + AirOS)
-└── mock.py          # Mock handler for testing
+├── base.py              # Base class with provisioning orchestration + property defaults
+├── cambium.py           # Cambium Networks (ePMP, Force)
+├── evolution_digital.py # Evolution Digital (passive cross-port workflow)
+├── mikrotik.py          # MikroTik RouterOS (SSH + Netinstall)
+├── mikrotik_business.py # MikroTik business wired-mode helper
+├── tachyon.py           # Tachyon Networks (TNA radios)
+├── tarana.py            # Tarana Wireless (gRPC-web)
+├── ubiquiti.py          # Ubiquiti (Wave + AirOS)
+└── mock.py              # Mock handler for testing
 ```
 
 ## Handler Properties (Provisioning Behavior Flags)
@@ -383,13 +385,11 @@ else:
 
 ## UI Display Requirements
 
+> **Authoritative UI spec:** See [STANDARDS.md](../STANDARDS.md) section 3 for the current three-zone port card, server-owned presentation state (`workflow_actions.presentation_for_port`), full-height Port Sheet, and mode-change flow. The notes below summarize the handler-side checklist keys consumed by that UI.
+
 ### Port Card
 
-Each port card shows two zones:
-
-1. **Identity line** (top) — vendor tag, model name, port number, link speed.
-   Only appears when a device is detected.
-2. **Status center** (fills the card) — large icon + text showing current state:
+Each port card displays server-owned presentation state in three zones (identity strip, status center, footer strip), with states including:
    - `NO LINK` (gray) — no cable / no device
    - `DETECTING` (amber spinner) — waiting for device
    - `READY` (green check) — device detected, tap to provision
@@ -553,7 +553,7 @@ DEFAULT_CREDENTIALS = [
 ```
 
 **Custom credentials** (from web UI):
-- Stored in `data/credentials.json`
+- Stored in `/var/lib/provisioner/repo/credentials.json`
 - Passed to handler via `alternate_credentials` parameter
 
 ## API Response Handling

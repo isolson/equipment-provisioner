@@ -22,7 +22,7 @@ sudo /opt/provisioner/scripts/setup_network.sh setup
 ```bash
 # Verify trunk port carries all VLANs
 # On MikroTik: /interface bridge vlan print
-# Or check from Pi:
+# Or check from the host (replace eth0 with your wired interface, e.g. enp3s0):
 sudo tcpdump -i eth0 -e vlan -c 20
 ```
 

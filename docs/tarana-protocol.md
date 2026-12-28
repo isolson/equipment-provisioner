@@ -268,12 +268,12 @@ target flips to the other bank (A/B alternation).
 
 | gNMI Path | Example |
 |-----------|---------|
-| `/system/state/hostname` | `S197A1252300723` (= serial number) |
+| `/system/state/hostname` | `<unit-serial>` (= serial number) |
 | `/system/state/role` | `rn` (Remote Node) or `bn` (Base Node) |
-| `/platform/components/component[name=sys]/state/serial-no` | `S197A1252300723` |
+| `/platform/components/component[name=sys]/state/serial-no` | `<unit-serial>` |
 | `/platform/components/component[name=sys]/state/software-version` | `SYS.A3.R10.XXX.3.622.005.00` |
 | `/platform/components/component[name=sys]/state/firmware-version` | `CBL.A3.R10.XXX.3.901.000.00` |
-| `/platform/components/component[name=digboard]/state/serial-no` | `M228A1252300215` |
+| `/platform/components/component[name=digboard]/state/serial-no` | `<board-serial>` |
 
 ---
 
@@ -298,7 +298,7 @@ target flips to the other bank (A/B alternation).
 9. **Server responses are binary pairs** — the server sends each gRPC frame
    split across two WebSocket binary messages (5-byte header, then payload).
    There are no TEXT WebSocket frames in the response.
-10. **Source-IP bind is not enough on the bench Pi** — `port_manager` configures
+10. **Source-IP bind is not enough on the bench host** — `port_manager` configures
     `169.254.100.2/24` on every per-port VLAN sub-interface (`eth0.1991` ..
     `eth0.1996`), creating six overlapping routes for `169.254.100.0/24`. The
     kernel resolves a destination of `169.254.100.1` by picking whichever

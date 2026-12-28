@@ -12,5 +12,5 @@ For a new model or hardware API change, review these items:
 - Raw files are not tracked by git and are not in the pull request.
 - The vendor document records the confirmed behavior.
 - A regression test covers each confirmed behavior.
-- The Python 3.9, template, documentation, and full test gates pass.
+- The Python 3.11+ compatibility, template, documentation, committed-evidence, and full test gates pass.
 - The pull request records the bench result without device secrets.

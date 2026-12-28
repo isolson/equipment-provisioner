@@ -5,17 +5,29 @@
 ### Directory Structure
 ```
 provisioner/
-├── handlers/          # Vendor-specific device handlers
-│   ├── base.py       # Base handler interface
-│   ├── cambium.py    # Cambium device handler
-│   ├── tarana.py     # Tarana device handler
-│   └── tachyon.py    # Tachyon device handler
-├── web/              # Web UI and API
-│   ├── api.py        # REST API endpoints
-│   └── templates/    # HTML templates
-├── port_manager.py   # Port/VLAN management
-├── device_db.py      # Device database
-└── github_sync.py    # Config/firmware sync
+├── handlers/              # Vendor-specific device handlers
+│   ├── base.py            # Base handler interface and shared flow
+│   ├── cambium.py         # Cambium device handler
+│   ├── evolution_digital.py # Evolution Digital passive handler
+│   ├── mikrotik.py        # MikroTik RouterOS & Netinstall handler
+│   ├── mikrotik_business.py # MikroTik business wired-mode helper
+│   ├── tachyon.py         # Tachyon device handler
+│   ├── tarana.py          # Tarana device handler
+│   ├── ubiquiti.py        # Ubiquiti Wave & AirOS handler
+│   └── mock.py            # Mock handler for testing
+├── firmware_sources/      # Vendor firmware downloaders
+├── web/                   # Web UI, REST API, WebSocket
+│   ├── api.py             # REST API endpoints
+│   ├── app.py             # FastAPI application and page routes
+│   ├── network_modes.py   # Wired network-mode API and page
+│   ├── snapshots.py       # Redacted snapshot API
+│   ├── websocket.py       # Real-time WebSocket broadcaster
+│   └── templates/         # HTML templates
+├── vendor_registry.py     # Single VendorSpec registration source
+├── port_manager.py        # Port/VLAN state machine and BOOTP listeners
+├── config_resolver.py     # Layer/overlay config resolution
+├── config_store.py        # Local template and credential asset store
+└── db.py                  # SQLite job history database
 ```
 
 ### Naming Conventions

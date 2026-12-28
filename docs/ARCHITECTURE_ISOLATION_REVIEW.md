@@ -66,7 +66,7 @@ See the dated [reconciliation record](RECONCILIATION_2026-09-10.md) and
 behavior. `tests/test_vendor_golden.py` locks the derived values and probe
 ordering. Handler property, provision-flow, fingerprint and field-ownership
 tests protect behavior. Run the complete suite plus the documentation,
-Python 3.9, template and committed-evidence gates before promotion.
+Python 3.11 compatibility, template and committed-evidence gates before promotion.
 
 For a model-family change, cover both the changed model and an existing sibling
 with different capabilities. For a credential change, test the path from config

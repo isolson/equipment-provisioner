@@ -1,6 +1,6 @@
 # REST API & WebSocket Reference
 
-The provisioner web server exposes a REST API and WebSocket endpoint for monitoring and control. REST endpoints use the `/api` prefix. WebSocket status updates use `/ws/status`.
+The provisioner web server exposes a REST API and WebSocket endpoint for monitoring and control. REST endpoints use the `/api` prefix (except the root liveness probe `GET /health` and HTML UI pages `/`, `/setup`, `/files`, `/firmware`, `/network-modes`, `/labels`). WebSocket status updates use `/ws/status`.
 
 Base URL: `http://<host>:8080/api`
 
@@ -86,6 +86,18 @@ baselines are never uploaded; they come from git (`/config-baselines/sync`).
 The legacy fields `mode`, `asset_kind`, `firmware`, and `scope` are still
 accepted; `scope=shared` is refused.
 
+### GET /config-assets/content
+
+Read editable text content for a non-protected configuration asset (`path` query parameter). Returns HTTP `403` for protected assets so protected content never leaves the host.
+
+### PUT /config-assets/content
+
+Update a non-protected configuration asset in place. Refuses protected field exports with HTTP `403` and rejects field-ownership contract violations.
+
+### DELETE /config-assets/content
+
+Delete one editable non-protected configuration asset by `path`. Returns HTTP `403` for protected assets.
+
 ### GET /config-baselines?device_type=cambium
 
 Per model family: the SM baseline tracked in git, whether it is installed on
@@ -112,16 +124,17 @@ config store, overwriting. This is the "Install from repo" action.
 ### GET /host-credentials
 
 Per vendor: the username, which credential keys are set (`password`,
-`backup_password`, `wpa_key`, `snmp_community`, `snmp_write_community`), the secrets the handler
+`backup_password`, `wpa_key`, `snmp_community`, `snmp_write_community`,
+`installer_password`), the secrets the handler
 requires, and which of those are missing. Values are never returned.
 `restart_required` is true after a change until the service restarts.
 
 ### PUT /host-credentials/{device_type}
 
 Body with any of `username`, `password`, `backup_password`, `wpa_key`,
-`snmp_community`, `snmp_write_community`. Edits the host `config.yaml` in place (a dated backup is
-written first, the file stays root-only). Returns the keys changed and
-`restart_required`. Restart with `POST /setup/restart-service`.
+`snmp_community`, `snmp_write_community`, `installer_password`. Edits the host `config.yaml` in place (a dated backup is
+written first, the file stays root-only mode `0600`). Returns the keys changed and
+`restart_required`. Disabled with HTTP `403` when `provisioning.transient_credentials_only` is true. Restart with `POST /setup/restart-service`.
 
 ### POST /setup/switch/configure
 
@@ -324,6 +337,20 @@ checklist and WebSocket events used by other provisioning operations.
 - `409` — Port already provisioning
 - `503` — Provisioner not available
 
+### POST /netinstall-class
+
+Arm or cancel a clean MikroTik Netinstall selection for one port (`netinstall_class`: `"clean"` with exact RouterOS `version`, or `"cancel"`). Returns `404` for an unknown port, `400` for an invalid version or missing packages, and `409` if the port is busy.
+
+### GET /ptp-links
+
+List active PTP link registrations with side and certified family metadata.
+
+### Wired Network Modes (`/api/network-modes`)
+
+- `GET /network-modes` — List detected ports whose handler supports wired network modes (`supports_network_modes = True`).
+- `GET /network-modes/{port_number}` — Authenticate and inspect the current wired role, firmware, and allowed transitions on one port.
+- `POST /network-modes/{port_number}` — Apply a qualified wired role (such as `router` or `switch`) and verify read-back. See [Business wired profiles](business-wired-profiles.md).
+
 ### POST /ports/{port_number}/mode-preview
 
 Same body as `apply-mode`. Validates the request with the same rules and
@@ -495,6 +522,18 @@ Download firmware from a URL to the local store.
 
 Delete a firmware file.
 
+### POST /firmware/{device_type}/{filename}/move
+
+Move a firmware file to another supported `device_type` folder.
+
+### Firmware Checker Endpoints
+
+- `GET /firmware/checker-status` — Return current firmware checker configuration, last check times, and available updates per source.
+- `POST /firmware/check-now` — Trigger an immediate firmware update check across enabled sources (or one selected source).
+- `POST /firmware/download-update` — Download an available firmware update identified by the checker.
+- `POST /firmware/set-channel` — Switch a firmware source channel (for example `release` / `beta` / `stable`).
+- `POST /firmware/checker-toggle` — Enable or disable the firmware checker at runtime (`enabled` query parameter).
+
 ## Config Management
 
 ### GET /configs
@@ -586,6 +625,10 @@ cleanup always works regardless of retention.
 
 ## System
 
+### GET /health (root path, no `/api` prefix)
+
+Root liveness probe at `http://<host>:8080/health`. Used by `scripts/deploy.sh` and deployment smoke checks.
+
 ### GET /status
 
 Get overall system status.
@@ -609,7 +652,19 @@ Get list of supported device types and their firmware file extensions.
 
 ### GET /test
 
-Health check endpoint. Returns `{"status": "ok"}`.
+Health check endpoint under `/api`. Returns `{"status": "ok"}`.
+
+### GET /features
+
+Return active feature flags from runtime configuration (`mode_config`, `config_backup`, `device_overrides`, `apply_config_ubiquiti`, `apply_config_tarana`, `netinstall_enabled`).
+
+### GET /device-settings and PUT /device-settings
+
+Read or update runtime vendor device settings (for example `tarana.operator_id`, validated within `0` through `16383`).
+
+### GET /jobs and GET /jobs/{job_id}
+
+List recent provisioning jobs from the SQLite history store or fetch one job record by ID.
 
 ## Switch Integration
 
@@ -649,7 +704,7 @@ Get display state and configuration.
 {
   "available": true,
   "sleeping": false,
-  "sleep_timeout": 300,
+  "sleep_timeout": 0,
   "wake_on_connect": true
 }
 ```
@@ -770,6 +825,14 @@ Login failed; UI should prompt for credentials.
   "timestamp": "..."
 }
 ```
+
+#### Additional Server Events
+
+- `port_event` — Single appended timeline entry (`port_number`, `event`), matching `GET /api/ports/{port_number}/events`.
+- `job_update` — Provisioning job status update.
+- `system_event` — System-level event notification.
+- `subscribed` — Acknowledgement returned after a client `subscribe` message.
+- `ping` — Periodic server keepalive message.
 
 ### Client → Server Messages
 

@@ -42,4 +42,4 @@ sudo -u kiosk env DISPLAY=:0 <xclient>
 ```
 
 No authorization file is required. The `provisioner-web` service runs as root
-and uses the same `sudo` transition. See "Display sleep/wake" below.
+and uses the same `sudo` transition. See [Display sleep/wake](KIOSK_ARCHITECTURE--display-sleepwake.md).

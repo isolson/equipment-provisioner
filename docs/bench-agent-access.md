@@ -4,7 +4,7 @@ An agent can inspect provisioner state and run reversible bench commands after t
 
 ## Access and limits
 
-The bench host is `192.168.10.50`. The approved interactive access path is from `llm01` as `serveradmin`, using `~/.ssh/id_conductor`; `sudo -n` on the bench host needs no password. Use SSH only when the operator asks in that session. Loop and worker agents do not access live hardware. Do not read, print, or copy credentials. Run provisioner Python commands with the service environment:
+Use the approved interactive SSH path to `<bench-host>` as the configured `<bench-user>` with the bench SSH key (`<ssh-key>`) only when the operator asks in that session. Loop and worker agents do not access live hardware. Do not read, print, or copy credentials. Run provisioner Python commands with the service environment:
 
 ```sh
 sudo -n systemd-run --quiet --pipe --wait \
@@ -14,15 +14,15 @@ sudo -n systemd-run --quiet --pipe --wait \
   /opt/provisioner/venv/bin/python scripts/COMMAND.py ARGS
 ```
 
-The access path needs hardening. Issue [sixtyops/treehouse-architecture#4249](https://github.com/sixtyops/treehouse-architecture/issues/4249) records that agent-reachable credentials can reach real Semaphore runs and router logins. Router logins and physical work remain human-only until that access is removed.
+Router logins, fleet credential administration, and physical work remain operator-only per `AGENTS.md`.
 
 ## Agent actions and read-backs
 
 Read port state and its event history:
 
 ```sh
-curl -fsS http://192.168.10.50:8080/api/ports
-curl -fsS http://192.168.10.50:8080/api/ports/PORT/events
+curl -fsS http://<bench-host>:8080/api/ports
+curl -fsS http://<bench-host>:8080/api/ports/PORT/events
 ```
 
 Read the response and confirm the requested port, device identity, result, and event sequence. Do not paste unrelated status data into reports.
@@ -54,7 +54,7 @@ Then run the same command without `--dry-run`. Read back `BEFORE`, `OFF`, and `R
 Agents do not disable or enable a provisioning port. That change edits `/etc/provisioner/config.yaml` and restarts `provisioner-web`, and `AGENTS.md` makes both operator work. Ask the operator to make the change. After the operator reports it, read back the port state:
 
 ```sh
-curl -fsS http://192.168.10.50:8080/api/ports
+curl -fsS http://<bench-host>:8080/api/ports
 ```
 
 Agents do not run a deploy or a rollback. The `AGENTS.md` rule is: “Do not run scripts/deploy.sh. Deploys and real-hardware tests are operator work.” The operator follows [the live testing SOP](live-testing-sop.md). After the operator reports a deploy or rollback, read back the deployed revision, service state, and health:
@@ -73,8 +73,8 @@ journalctl -u provisioner-web --no-pager
 
 Check the timestamp, service state, and relevant error or completion lines. Do not copy credential-bearing output.
 
-## Isaac only
+## Operator only
 
-Isaac plugs in units and cables, holds reset buttons, and types a sticker password on the kiosk. Isaac edits `/etc/provisioner/config.yaml`, restarts `provisioner-web`, and runs each deploy and rollback. The `AGENTS.md` rule is: “Loop agents do not run SSH commands. An interactive agent may SSH to the provisioner host only when the operator asks for it in that session. Read the current state first, and read it back after each change.” The worker rules are: “Do not change `/etc/provisioner/config.yaml` or systemd units.” “Do not access live provisioning hardware or call live device APIs.”
+The operator plugs in units and cables, holds reset buttons, and types a sticker password on the kiosk. The operator edits `/etc/provisioner/config.yaml`, restarts `provisioner-web`, and runs each deploy and rollback. The `AGENTS.md` rule is: “Loop runs never SSH. An interactive collaborator may SSH to the provisioner host only when the operator asks in that session; read current state before and after each change.” The worker rules are: “Do not change `/etc/provisioner/config.yaml` or systemd units.” “Do not access live provisioning hardware or call live device APIs.”
 
 After every action, read back the affected state before continuing. Stop if the read-back differs from the requested result.

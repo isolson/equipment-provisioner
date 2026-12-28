@@ -1,6 +1,6 @@
 # Epic: Contribution Readiness (governance + hard-blocking conformance gates)
 
-> Status: Proposed · Collaborators: TBD · Sibling epic: `docs/epic-vendor-isolation-refactor.md` · Standards: `AGENTS.md`
+> Status: Partially implemented (`LICENSE`, `.github/pull_request_template.md`, `scripts/check_docs.py`, `scripts/check_templates.py`, and `scripts/check_bench_evidence.py` landed; Python floor is now 3.11, replacing earlier 3.9 notes) · Collaborators: TBD · Sibling epic: `docs/epic-vendor-isolation-refactor.md` · Standards: `AGENTS.md`
 
 ## Goal
 

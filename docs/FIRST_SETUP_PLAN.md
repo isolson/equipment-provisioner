@@ -1,5 +1,7 @@
 # First-Setup Plan
 
+> **Status: Historical planning document.** Core P0/P1 setup surfaces (`/setup`, `/api/setup/readiness`, setup bundle import/export, `/files`, and `/api/config-baselines/sync`) are now implemented; see [API.md](API.md) and [README.md](../README.md). Note that Cambium scan masks are now fleet policy (written and verified per model; see [cambium-config.md](cambium-config.md)), not device defaults.
+
 This plan is for the "brand new bench, brand new host" case. The installer should touch the CLI once at most, then finish everything else from the first-boot wizard and web UI.
 
 ## Goal
