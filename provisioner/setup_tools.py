@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import socket
+import stat
 import tarfile
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -701,14 +704,22 @@ def build_readiness_report(
     }
 
 
+MAX_BUNDLE_MEMBERS = 2000
+MAX_BUNDLE_BYTES = 512 * 1024 * 1024  # 512 MiB decompressed cap
+
+
 def _normalize_member_path(member_name: str, strip_prefix: Optional[str]) -> Optional[PurePosixPath]:
     if not member_name or member_name.endswith("/"):
         return None
+    if "\x00" in member_name or "\\" in member_name:
+        raise ValueError(f"Unsafe path in archive: {member_name}")
     path = PurePosixPath(member_name)
+    if path.is_absolute():
+        raise ValueError(f"Unsafe absolute path in archive: {member_name}")
     parts = [part for part in path.parts if part not in ("", ".")]
     if not parts:
         return None
-    if any(part == ".." for part in parts):
+    if any(part == ".." or ":" in part for part in parts):
         raise ValueError(f"Unsafe path in archive: {member_name}")
     if parts[0] in IGNORED_BUNDLE_PREFIXES:
         return None
@@ -722,7 +733,11 @@ def _normalize_member_path(member_name: str, strip_prefix: Optional[str]) -> Opt
 def _bundle_strip_prefix(members: Iterable[str]) -> Optional[str]:
     candidate_parts = []
     for member_name in members:
+        if not member_name or "\x00" in member_name or "\\" in member_name:
+            continue
         path = PurePosixPath(member_name)
+        if path.is_absolute():
+            continue
         parts = [part for part in path.parts if part not in ("", ".")]
         if not parts or parts[0] in IGNORED_BUNDLE_PREFIXES:
             continue
@@ -743,9 +758,37 @@ def _bundle_strip_prefix(members: Iterable[str]) -> Optional[str]:
     return only_prefix
 
 
-def _copy_file(src: Path, dest: Path) -> None:
+def _copy_file(src: Path, dest: Path, mode: Optional[int] = None) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dest)
+    if mode is None:
+        shutil.copy2(src, dest)
+        return
+    fd, tmp_name = tempfile.mkstemp(prefix=".bundle.", dir=str(dest.parent))
+    try:
+        os.chmod(tmp_name, mode)
+        with src.open("rb") as src_handle, os.fdopen(fd, "wb") as dst_handle:
+            shutil.copyfileobj(src_handle, dst_handle)
+        os.replace(tmp_name, dest)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def _stream_with_limit(src, dest_path: Path, remaining_bytes: int) -> int:
+    written = 0
+    with open(dest_path, "wb") as dest:
+        while True:
+            chunk = src.read(65536)
+            if not chunk:
+                break
+            written += len(chunk)
+            if written > remaining_bytes:
+                raise ValueError("Setup bundle exceeds maximum allowed uncompressed size")
+            dest.write(chunk)
+    return written
 
 
 def import_setup_bundle(
@@ -780,32 +823,49 @@ def import_setup_bundle(
     skipped_files: List[str] = []
 
     with TemporaryDirectory(prefix="provisioner-bundle-") as temp_dir:
-        extract_root = Path(temp_dir)
+        extract_root = Path(temp_dir).resolve()
+        total_bytes = 0
         if archive_type == "zip":
             with zipfile.ZipFile(archive_path) as archive:
-                strip_prefix = _bundle_strip_prefix(archive.namelist())
-                for member_name in archive.namelist():
-                    normalized = _normalize_member_path(member_name, strip_prefix)
+                infos = archive.infolist()
+                if len(infos) > MAX_BUNDLE_MEMBERS:
+                    raise ValueError("Setup bundle contains too many files")
+                strip_prefix = _bundle_strip_prefix(info.filename for info in infos)
+                for info in infos:
+                    if info.is_dir():
+                        continue
+                    if stat.S_ISLNK(info.external_attr >> 16):
+                        raise ValueError(f"Symlinks are not permitted in archive: {info.filename}")
+                    normalized = _normalize_member_path(info.filename, strip_prefix)
                     if normalized is None:
                         continue
-                    destination = extract_root / Path(*normalized.parts)
+                    destination = (extract_root / Path(*normalized.parts)).resolve()
+                    if not destination.is_relative_to(extract_root):
+                        raise ValueError(f"Unsafe path in archive: {info.filename}")
                     destination.parent.mkdir(parents=True, exist_ok=True)
-                    with archive.open(member_name) as src, open(destination, "wb") as dest:
-                        shutil.copyfileobj(src, dest)
+                    with archive.open(info) as src:
+                        total_bytes += _stream_with_limit(src, destination, MAX_BUNDLE_BYTES - total_bytes)
         else:
             with tarfile.open(archive_path) as archive:
-                strip_prefix = _bundle_strip_prefix(member.name for member in archive.getmembers())
-                for member in archive.getmembers():
+                members = archive.getmembers()
+                if len(members) > MAX_BUNDLE_MEMBERS:
+                    raise ValueError("Setup bundle contains too many files")
+                strip_prefix = _bundle_strip_prefix(member.name for member in members)
+                for member in members:
+                    if member.issym() or member.islnk():
+                        raise ValueError(f"Links are not permitted in archive: {member.name}")
                     normalized = _normalize_member_path(member.name, strip_prefix)
                     if normalized is None or not member.isfile():
                         continue
-                    destination = extract_root / Path(*normalized.parts)
+                    destination = (extract_root / Path(*normalized.parts)).resolve()
+                    if not destination.is_relative_to(extract_root):
+                        raise ValueError(f"Unsafe path in archive: {member.name}")
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     extracted = archive.extractfile(member)
                     if extracted is None:
                         continue
-                    with extracted, open(destination, "wb") as dest:
-                        shutil.copyfileobj(extracted, dest)
+                    with extracted:
+                        total_bytes += _stream_with_limit(extracted, destination, MAX_BUNDLE_BYTES - total_bytes)
 
         for extracted in sorted(path for path in extract_root.rglob("*") if path.is_file()):
             relative = extracted.relative_to(extract_root)
@@ -818,7 +878,7 @@ def import_setup_bundle(
                 imported_files.append(str(relative))
             elif root_name == "firmware":
                 destination = data_path / relative
-                _copy_file(extracted, destination)
+                _copy_file(extracted, destination, mode=0o640)
                 summary["firmware"] += 1
                 imported_files.append(str(relative))
             elif str(relative) == "credentials.json":
@@ -826,7 +886,7 @@ def import_setup_bundle(
                     skipped_files.append(str(relative))
                     continue
                 destination = data_path / "credentials.json"
-                _copy_file(extracted, destination)
+                _copy_file(extracted, destination, mode=0o600)
                 summary["credentials"] += 1
                 imported_files.append(str(relative))
             elif str(relative) == "manifest.yaml":
@@ -840,25 +900,25 @@ def import_setup_bundle(
                     continue
                 target_name = relative.name
                 if target_name == "config.yaml" and config_path:
-                    _copy_file(extracted, config_path)
+                    _copy_file(extracted, config_path, mode=0o600)
                     summary["system_files"] += 1
                     imported_files.append(str(relative))
                 elif target_name == "provisioner.env" and env_path:
-                    _copy_file(extracted, env_path)
+                    _copy_file(extracted, env_path, mode=0o600)
                     summary["system_files"] += 1
                     imported_files.append(str(relative))
                 else:
                     skipped_files.append(str(relative))
             elif str(relative) == "config.yaml":
                 if apply_system_files and allow_system_files and config_path:
-                    _copy_file(extracted, config_path)
+                    _copy_file(extracted, config_path, mode=0o600)
                     summary["system_files"] += 1
                     imported_files.append(str(relative))
                 else:
                     skipped_files.append(str(relative))
             elif str(relative) == "provisioner.env":
                 if apply_system_files and allow_system_files and env_path:
-                    _copy_file(extracted, env_path)
+                    _copy_file(extracted, env_path, mode=0o600)
                     summary["system_files"] += 1
                     imported_files.append(str(relative))
                 else:
@@ -883,6 +943,7 @@ def write_setup_bundle(
     config_path: Optional[Path] = None,
     env_path: Optional[Path] = None,
     include_system_files: bool = False,
+    include_credentials: bool = False,
 ) -> Dict[str, Any]:
     """Write a portable setup bundle zip archive."""
 
@@ -929,10 +990,11 @@ def write_setup_bundle(
         )
         add_tree(archive, data_path / "firmware", "firmware", "firmware")
 
-        credentials_path = data_path / "credentials.json"
-        if credentials_path.exists():
-            archive.write(credentials_path, arcname="credentials.json")
-            summary["credentials"] += 1
+        if include_credentials:
+            credentials_path = data_path / "credentials.json"
+            if credentials_path.exists():
+                archive.write(credentials_path, arcname="credentials.json")
+                summary["credentials"] += 1
 
         manifest_path = data_path / "manifest.yaml"
         if manifest_path.exists():

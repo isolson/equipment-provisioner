@@ -243,10 +243,10 @@ setup_service() {
     log_info "Setting up systemd services..."
 
     systemctl daemon-reload
-    systemctl enable "${SERVICE_NAME}"
+    # Enable only provisioner-web; it runs both the provisioner and web UI.
     systemctl enable "${SERVICE_NAME}-web"
 
-    log_info "Services enabled."
+    log_info "Web service enabled."
 
     # Start the web service immediately
     log_info "Starting web service..."
@@ -279,13 +279,10 @@ post_install_setup() {
 
 # Setup network interface permissions
 setup_network() {
-    log_info "Setting up network permissions..."
+    log_info "Setting up network scripts..."
 
-    # Allow Python to use raw sockets for ARP scanning
-    PYTHON_BIN="${VENV_DIR}/bin/python3"
-    if [[ -f "${PYTHON_BIN}" ]]; then
-        setcap cap_net_raw,cap_net_admin+eip "${PYTHON_BIN}" || true
-    fi
+    # Network capabilities are granted by systemd AmbientCapabilities/CapabilityBoundingSet
+    # on the service unit rather than file capabilities on the Python interpreter.
 
     # Network setup script is already in the repo at scripts/setup_network.sh
     # Make sure it's executable

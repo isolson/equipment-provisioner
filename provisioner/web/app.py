@@ -5,13 +5,22 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from ..vendor_registry import config_family_metadata
 from .api import router as api_router
 from .api import vendor_ui_metadata
+from .security import (
+    MUTATING_METHODS,
+    SECURITY_HEADERS,
+    extract_token,
+    is_loopback_host,
+    origin_matches_host,
+    resolve_web_security,
+    token_matches,
+)
 from .snapshots import router as snapshots_router
 from .network_modes import router as network_modes_router
 from .websocket import router as ws_router
@@ -81,6 +90,69 @@ def create_app(
     
     # Store provisioner instance in app state
     app.state.provisioner = provisioner
+
+    @app.middleware("http")
+    async def security_middleware(request: Request, call_next):
+        """Enforce cross-origin CSRF checks, optional API token auth, and security headers."""
+        method = request.method.upper()
+        path = request.url.path
+        client_host = request.client.host if request.client else None
+
+        if method in MUTATING_METHODS:
+            origin = request.headers.get("origin")
+            if origin and not origin_matches_host(origin, request.headers.get("host")):
+                return JSONResponse(
+                    {"detail": "Cross-origin request blocked"},
+                    status_code=403,
+                    headers=SECURITY_HEADERS,
+                )
+            sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if sec_fetch_site == "cross-site":
+                return JSONResponse(
+                    {"detail": "Cross-site request blocked"},
+                    status_code=403,
+                    headers=SECURITY_HEADERS,
+                )
+
+        api_token, webhook_token, allow_loopback, switch_ip = resolve_web_security(request.app)
+        if path != "/health" and not path.startswith("/static/"):
+            is_local = allow_loopback and is_loopback_host(client_host)
+            if path == "/api/switch/port-event" and method == "POST":
+                provided_webhook = (request.headers.get("x-webhook-token") or "").strip()
+                provided_api = extract_token(request.headers)
+                if webhook_token:
+                    authorized = (
+                        is_local
+                        or token_matches(provided_webhook, webhook_token)
+                        or token_matches(provided_api, api_token)
+                    )
+                elif api_token:
+                    authorized = (
+                        is_local
+                        or token_matches(provided_api, api_token)
+                        or bool(switch_ip and client_host == switch_ip)
+                    )
+                else:
+                    authorized = True
+                if not authorized:
+                    return JSONResponse(
+                        {"detail": "Authentication required"},
+                        status_code=401,
+                        headers={**SECURITY_HEADERS, "WWW-Authenticate": "Bearer"},
+                    )
+            elif api_token:
+                provided_api = extract_token(request.headers)
+                if not (is_local or token_matches(provided_api, api_token)):
+                    return JSONResponse(
+                        {"detail": "Authentication required"},
+                        status_code=401,
+                        headers={**SECURITY_HEADERS, "WWW-Authenticate": "Bearer"},
+                    )
+
+        response = await call_next(request)
+        for header_name, header_value in SECURITY_HEADERS.items():
+            response.headers.setdefault(header_name, header_value)
+        return response
     
     # Setup templates
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))

@@ -12,9 +12,30 @@ log_info "Applying Orange Pi / Armbian configuration"
 rm -f "${ROOTFS}/root/.not_logged_in_yet"
 log_info "Disabled Armbian first-run wizard"
 
-# Set root password to 'provisioner'
-chroot "$ROOTFS" bash -c 'echo "root:provisioner" | chpasswd'
-log_info "Root password set (root:provisioner)"
+# Configure root login without a hardcoded default password.
+if [[ -n "${PROVISIONER_ROOT_PASSWORD_HASH:-}" ]]; then
+    printf 'root:%s\n' "${PROVISIONER_ROOT_PASSWORD_HASH}" | chroot "$ROOTFS" chpasswd -e
+    log_info "Root password hash applied from build environment"
+else
+    chroot "$ROOTFS" passwd -l root 2>/dev/null || true
+    log_info "Root password locked (set PROVISIONER_SSH_PUBKEY or PROVISIONER_ROOT_PASSWORD_HASH at build time)"
+fi
+
+if [[ -n "${PROVISIONER_SSH_PUBKEY:-}" ]]; then
+    install -d -m 700 "${ROOTFS}/root/.ssh"
+    printf '%s\n' "${PROVISIONER_SSH_PUBKEY}" > "${ROOTFS}/root/.ssh/authorized_keys"
+    chmod 600 "${ROOTFS}/root/.ssh/authorized_keys"
+    log_info "Authorized SSH key installed for root"
+fi
+
+# Enforce key-based SSH authentication on built images.
+install -d -m 755 "${ROOTFS}/etc/ssh/sshd_config.d"
+cat > "${ROOTFS}/etc/ssh/sshd_config.d/90-provisioner-hardening.conf" << 'EOF'
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+chmod 644 "${ROOTFS}/etc/ssh/sshd_config.d/90-provisioner-hardening.conf"
 
 # Set hostname
 echo "provisioner" > "${ROOTFS}/etc/hostname"

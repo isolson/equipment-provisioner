@@ -7,6 +7,7 @@ optionally downloads them, and updates the local manifest.
 import asyncio
 import hashlib
 import logging
+import os
 import time
 from datetime import datetime
 from pathlib import Path
@@ -221,6 +222,29 @@ class FirmwareChecker:
         else:
             logger.info(f"{vendor}: all firmware is up to date")
 
+    @staticmethod
+    def _validate_firmware_filename(filename: str) -> str:
+        """Reject unsafe or path-traversing remote firmware filenames."""
+        name = (filename or "").strip()
+        if (
+            not name
+            or name in (".", "..")
+            or "/" in name
+            or "\\" in name
+            or "\x00" in name
+        ):
+            raise ValueError(f"Unsafe firmware filename: {filename!r}")
+        return name
+
+    @staticmethod
+    def _compute_sha256(path: Path) -> str:
+        """Compute lowercase hex SHA-256 digest of a file."""
+        hasher = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                hasher.update(chunk)
+        return hasher.hexdigest()
+
     async def _download_firmware(
         self,
         vendor: str,
@@ -228,9 +252,12 @@ class FirmwareChecker:
         source: BaseFirmwareSource,
     ) -> None:
         """Download firmware and update manifest."""
+        safe_filename = self._validate_firmware_filename(remote_fw.filename)
         vendor_dir = self.firmware_path / vendor
         vendor_dir.mkdir(parents=True, exist_ok=True)
-        dest_path = vendor_dir / remote_fw.filename
+        dest_path = vendor_dir / safe_filename
+        if not dest_path.resolve().is_relative_to(vendor_dir.resolve()):
+            raise ValueError(f"Firmware path escapes vendor directory: {safe_filename!r}")
 
         if dest_path.exists():
             logger.info(f"Firmware file already exists: {dest_path}")
@@ -244,7 +271,22 @@ class FirmwareChecker:
                 tmp_path.unlink(missing_ok=True)
                 return
 
-            tmp_path.rename(dest_path)
+            actual_sha256 = self._compute_sha256(tmp_path)
+            if remote_fw.sha256:
+                if actual_sha256.lower() != remote_fw.sha256.strip().lower():
+                    logger.error(
+                        "Checksum mismatch for downloaded firmware %s: expected %s, got %s",
+                        safe_filename,
+                        remote_fw.sha256,
+                        actual_sha256,
+                    )
+                    tmp_path.unlink(missing_ok=True)
+                    return
+            else:
+                remote_fw.sha256 = actual_sha256
+
+            os.chmod(tmp_path, 0o640)
+            os.replace(tmp_path, dest_path)
             logger.info(f"Downloaded firmware: {dest_path}")
 
             # Update manifest.yaml
@@ -268,7 +310,7 @@ class FirmwareChecker:
             tmp_path.unlink(missing_ok=True)
 
     def _update_manifest(self, vendor: str, remote_fw: RemoteFirmwareInfo) -> None:
-        """Add/update entry in manifest.yaml."""
+        """Add/update entry in manifest.yaml atomically."""
         manifest_path = self.firmware_path.parent / "manifest.yaml"
         manifest = {}
         if manifest_path.exists():
@@ -288,8 +330,11 @@ class FirmwareChecker:
         vendor_section[key]["auto_downloaded"] = True
         vendor_section[key]["downloaded_at"] = datetime.now().isoformat()
 
-        with open(manifest_path, "w") as f:
+        tmp_manifest = manifest_path.with_suffix(".yaml.tmp")
+        with open(tmp_manifest, "w") as f:
             yaml.dump(manifest, f, default_flow_style=False, sort_keys=False)
+        os.chmod(tmp_manifest, 0o640)
+        os.replace(tmp_manifest, manifest_path)
 
         logger.info(f"Updated manifest: {vendor}/{key} -> {remote_fw.version}")
 

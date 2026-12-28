@@ -77,14 +77,10 @@
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div>
                         <h2 class="text-base font-semibold">Export Setup Bundle</h2>
-                        <p class="text-sm text-gray-600 mt-1">Package this bench for another install.</p>
+                        <p class="text-sm text-gray-600 mt-1">Package templates, firmware, and manifest for another install. Credentials and host config stay on the host.</p>
                     </div>
                     <button onclick="exportSetupBundle()" class="touch-btn px-4 py-2 bg-green-600 hover:bg-green-500 rounded-lg font-medium text-white">Export Bundle</button>
                 </div>
-                <label class="flex items-start gap-3 mt-4">
-                    <input type="checkbox" id="bundle-export-system" class="mt-1 rounded border-gray-300 text-green-600 focus:ring-green-500">
-                    <span class="text-sm text-gray-700">Include <span class="font-mono">/etc/provisioner/config.yaml</span> and <span class="font-mono">/etc/provisioner/provisioner.env</span>.</span>
-                </label>
                 <div id="bundle-export-result" class="text-sm text-gray-500 mt-4">No setup bundle exported yet.</div>
             </div>
 
@@ -263,8 +259,7 @@
         }
 
         async function exportSetupBundle() {
-            const includeSystemFiles = document.getElementById('bundle-export-system').checked;
-            const url = `/api/setup/bundle/export?include_system_files=${includeSystemFiles ? 'true' : 'false'}`;
+            const url = '/api/setup/bundle/export';
             showToast('Preparing setup bundle...', 'info');
 
             try {
@@ -286,7 +281,7 @@
                 link.remove();
                 window.URL.revokeObjectURL(downloadUrl);
                 document.getElementById('bundle-export-result').textContent =
-                    `Exported ${link.download}${includeSystemFiles ? ' with system files.' : '.'}`;
+                    `Exported ${link.download}.`;
                 showToast('Setup bundle exported', 'success');
             } catch (error) {
                 showToast('Bundle export failed', 'error');

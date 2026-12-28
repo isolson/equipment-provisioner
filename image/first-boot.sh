@@ -114,15 +114,42 @@ echo -e "  These passwords are used to log into devices during provisioning."
 echo -e "  Press Enter to skip a field."
 echo ""
 
-# Write or update a key in the .env file
+# Quote one value for a systemd EnvironmentFile= line.
+env_file_quote() {
+    local value=$1
+    if [[ -z "$value" ]]; then
+        return
+    fi
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    value=${value//\`/\\\`}
+    value=${value//\$/\\\$}
+    printf '"%s"' "$value"
+}
+
+# Write or update a key in the .env file without sed substitution injection.
 set_env_value() {
     local key=$1
-    local value=$2
-    if [[ -f "$ENV_FILE" ]] && grep -q "^${key}=" "$ENV_FILE"; then
-        sed -i "s|^${key}=.*|${key}=${value}|" "$ENV_FILE"
-    elif [[ -f "$ENV_FILE" ]]; then
-        echo "${key}=${value}" >> "$ENV_FILE"
+    local value
+    value=$(env_file_quote "$2")
+    if [[ ! -f "$ENV_FILE" ]]; then
+        return
     fi
+    local temp_file found=false line
+    temp_file=$(mktemp "${ENV_FILE}.tmp.XXXXXX")
+    chmod 600 "$temp_file"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ "$line" == "${key}="* ]]; then
+            printf '%s=%s\n' "$key" "$value" >> "$temp_file"
+            found=true
+        else
+            printf '%s\n' "$line" >> "$temp_file"
+        fi
+    done < "$ENV_FILE"
+    if [[ "$found" != true ]]; then
+        printf '%s=%s\n' "$key" "$value" >> "$temp_file"
+    fi
+    mv -f "$temp_file" "$ENV_FILE"
 }
 
 read -rsp "  Cambium password: " pw; echo ""

@@ -118,14 +118,19 @@ def set_credential_values(path: Path, vendor: str, values: Mapping[str, str]) ->
         changed.extend(clean.keys())
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     backup = path.with_name(path.name + ".bak-%s-credentials" % stamp)
-    shutil.copy2(str(path), str(backup))
+    backup_fd = os.open(str(backup), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(backup_fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    temp_path = path.with_name(path.name + ".tmp-%s" % stamp)
+    temp_fd = os.open(str(temp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        os.chmod(str(backup), 0o600)
-    except OSError:
-        pass
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    try:
-        os.chmod(str(path), 0o600)
-    except OSError:
-        pass
+        with os.fdopen(temp_fd, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+        os.replace(str(temp_path), str(path))
+    except Exception:
+        try:
+            os.unlink(str(temp_path))
+        except OSError:
+            pass
+        raise
     return changed
