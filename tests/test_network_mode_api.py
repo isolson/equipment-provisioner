@@ -84,7 +84,7 @@ def test_page_renders(monkeypatch):
 def test_advanced_options_are_handler_owned(monkeypatch):
     client, handler, state=setup_client(monkeypatch)
     handler.apply_network_mode_advanced=AsyncMock()
-    handler.validate_network_mode_advanced=lambda options: None
+    handler.validate_network_mode_advanced=AsyncMock(return_value=None)
     token=client.get('/api/network-modes/1').json()['device_token']
     response=client.post('/api/network-modes/1',json={"mode":"switch","device_token":token,"advanced_options":{"feature":True}})
     assert response.status_code==200
@@ -94,7 +94,7 @@ def test_advanced_options_are_handler_owned(monkeypatch):
 
 def test_invalid_advanced_option_refuses_mode_write(monkeypatch):
     client, handler, _=setup_client(monkeypatch)
-    def reject(options):
+    async def reject(options):
         raise ValueError("Unsupported option")
     handler.validate_network_mode_advanced=reject
     token=client.get('/api/network-modes/1').json()['device_token']
