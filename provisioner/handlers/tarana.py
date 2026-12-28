@@ -938,33 +938,44 @@ class TaranaHandler(BaseHandler):
                 f.write(frame)
                 request_file = f.name
 
-            # Build curl command
+            # Build curl command with auth headers passed via stdin config
+            def _escape_cfg(value: str) -> str:
+                return (
+                    value.replace("\\", "\\\\")
+                    .replace('"', '\\"')
+                    .replace("\r", "\\r")
+                    .replace("\n", "\\n")
+                )
+
             url = f"http://{self.ip}/gnmi.gNMI/Get"
             cmd = [
-                "curl", "-s", "-v",
+                "curl", "-s",
                 "--interface", self.interface or "eth0",
                 "-X", "POST",
                 "-H", "Content-Type: application/grpc-web+proto",
                 "-H", "Accept: */*",
-                "-H", f"user: {self.credentials.get('username', 'admin')}",
-                "-H", f"password: {self.credentials.get('password', '')}",
                 "-H", "source: device-ui",
                 "-H", f"Origin: http://{self.ip}",
                 "--data-binary", f"@{request_file}",
                 "-o", "-",
-                url
+                "--config", "-",
             ]
+            cfg_lines = [
+                f'url = "{_escape_cfg(url)}"',
+                f'header = "{_escape_cfg("user: " + str(self.credentials.get("username", "admin")))}"',
+                f'header = "{_escape_cfg("password: " + str(self.credentials.get("password", "")))}"',
+            ]
+            cfg_input = ("\n".join(cfg_lines) + "\n").encode("utf-8")
 
-            # Log command without credential headers
-            safe_cmd = [c for i, c in enumerate(cmd) if not (cmd[max(0,i-1)] == "-H" and ("user:" in c or "password:" in c))]
-            logger.info(f"Curl test: {' '.join(safe_cmd[:10])}...")
+            logger.info(f"Curl test: {' '.join(cmd[:8])}...")
 
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+            stdout, stderr = await asyncio.wait_for(proc.communicate(cfg_input), timeout=10)
 
             logger.info(f"Curl stdout length: {len(stdout)} bytes")
             if stdout:

@@ -129,24 +129,26 @@ async def test_cambium_full_export_uses_native_import_and_skip_illegal(tmp_path,
     class FakeProcess:
         returncode = 0
 
-        def __init__(self, output):
-            self.output = output
+        def __init__(self, args):
+            self.args = args
 
-        async def communicate(self):
-            return self.output, b""
+        async def communicate(self, stdin=None):
+            stdin_text = (stdin or b"").decode("utf-8", errors="ignore")
+            commands.append((self.args, stdin_text))
+            if "config_import" in stdin_text:
+                image_arg = next(argument for argument in self.args if argument.startswith("image=@"))
+                image_path = image_arg.split("@", 1)[1].split(";", 1)[0]
+                uploaded.update(json.loads(Path(image_path).read_text()))
+                return b'{"success":1}', b""
+            return b'{"template_props":{"applyFinished":1}}', b""
 
     async def fake_exec(*args, **kwargs):
-        commands.append(args)
-        if "config_import" in args[-1]:
-            image_arg = next(argument for argument in args if argument.startswith("image=@"))
-            image_path = image_arg.split("@", 1)[1].split(";", 1)[0]
-            uploaded.update(json.loads(Path(image_path).read_text()))
-            return FakeProcess(b'{"success":1}')
-        return FakeProcess(b'{"template_props":{"applyFinished":1}}')
+        return FakeProcess(args)
 
     monkeypatch.setattr("asyncio.create_subprocess_exec", fake_exec)
     assert await h.apply_config_file(str(config_path)) is True
-    import_command = next(command for command in commands if "config_import" in command[-1])
+    assert all(";stok=" not in arg for cmd, _stdin in commands for arg in cmd)
+    import_command = next(cmd for cmd, stdin_text in commands if "config_import" in stdin_text)
     assert "-F" in import_command
     assert "skipIllegal=1" in import_command
     assert "set_param" not in " ".join(import_command)

@@ -39,7 +39,7 @@ FIRMWARE_URL_PATTERN = re.compile(
     r'https://tachyon-networks\.com/fw/'
     r'(?P<product>[\w-]+)/'
     r'(?P<version>[\d.]+)/'
-    r'(?P<filename>[^\s"<>]+\.bin)'
+    r'(?P<filename>[^\s"<>/\\]+\.bin)'
 )
 
 # Extract version and revision from filenames like:
@@ -121,6 +121,10 @@ class TachyonFirmwareSource(BaseFirmwareSource):
             download_url = match.group(0)
             filename = match.group("filename")
             url_version = match.group("version")
+
+            if filename in (".", "..") or ".." in filename or "/" in filename or "\\" in filename:
+                logger.warning("Skipping unsafe Tachyon firmware filename: %r", filename)
+                continue
 
             # Extract detailed version from filename (includes revision)
             version = self._extract_version(filename)

@@ -114,6 +114,47 @@ class UbiquitiHandler(BaseHandler):
         # Last config dict applied — read back to confirm it landed.
         self._last_applied_config: Optional[Dict[str, Any]] = None
 
+    @staticmethod
+    def _escape_curl_config_value(value: str) -> str:
+        """Escape a string value for curl --config double-quoted directives."""
+        return (
+            value.replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\r", "\\r")
+            .replace("\n", "\\n")
+        )
+
+    @classmethod
+    async def _run_curl_with_stdin_config(
+        cls,
+        curl_args: list,
+        url: str,
+        *,
+        headers: Optional[list] = None,
+        data: Optional[str] = None,
+        timeout: Optional[float] = None,
+    ):
+        """Run curl passing URL, auth headers, and sensitive bodies via stdin."""
+        config_lines = [f'url = "{cls._escape_curl_config_value(url)}"']
+        for header in headers or []:
+            config_lines.append(f'header = "{cls._escape_curl_config_value(header)}"')
+        if data is not None:
+            config_lines.append(f'data-binary = "{cls._escape_curl_config_value(data)}"')
+        config_input = ("\n".join(config_lines) + "\n").encode("utf-8")
+
+        proc = await asyncio.create_subprocess_exec(
+            *curl_args,
+            "--config", "-",
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        if timeout is not None:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(config_input), timeout=timeout)
+        else:
+            stdout, stderr = await proc.communicate(config_input)
+        return proc, stdout, stderr
+
     @property
     def device_type(self) -> str:
         return "ubiquiti"
@@ -309,17 +350,15 @@ class UbiquitiHandler(BaseHandler):
                             "--interface", self.interface,
                             "-X", "POST",
                             "-H", "Content-Type: application/json",
-                            "-d", payload,
                             "-D", "-",  # Dump headers to stdout
-                            url,
                         ]
 
-                        proc = await asyncio.create_subprocess_exec(
-                            *cmd,
-                            stdout=asyncio.subprocess.PIPE,
-                            stderr=asyncio.subprocess.PIPE,
+                        proc, stdout, stderr = await self._run_curl_with_stdin_config(
+                            cmd,
+                            url,
+                            data=payload,
+                            timeout=20,
                         )
-                        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=20)
 
                         if proc.returncode != 0:
                             last_error = f"Connection failed at {self.ip} ({scheme})"
@@ -505,16 +544,14 @@ class UbiquitiHandler(BaseHandler):
                 "--interface", self.interface,
                 "-X", "GET",
             ]
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-            cmd.append(url)
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, stderr = await self._run_curl_with_stdin_config(
+                cmd,
+                url,
+                headers=headers,
+                timeout=20,
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=20)
 
             if proc.returncode == 0 and stdout:
                 data = json.loads(stdout.decode("utf-8", errors="ignore"))
@@ -698,16 +735,14 @@ class UbiquitiHandler(BaseHandler):
                 "--interface", self.interface,
                 "-X", "GET",
             ]
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-            cmd.append(url)
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, _ = await self._run_curl_with_stdin_config(
+                cmd,
+                url,
+                headers=headers,
+                timeout=20,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
 
             if proc.returncode == 0 and stdout:
                 parsed = json.loads(stdout.decode("utf-8", errors="ignore"))
@@ -813,16 +848,15 @@ class UbiquitiHandler(BaseHandler):
                 "-X", "PUT",
                 "-H", "Content-Type: application/json",
             ]
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-            cmd.extend(["-d", payload, url])
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, _ = await self._run_curl_with_stdin_config(
+                cmd,
+                url,
+                headers=headers,
+                data=payload,
+                timeout=20,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
 
             if proc.returncode == 0 and stdout:
                 result = json.loads(stdout.decode("utf-8", errors="ignore"))
@@ -927,16 +961,14 @@ class UbiquitiHandler(BaseHandler):
                 "--interface", self.interface,
                 "-X", "GET",
             ]
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-            cmd.append(url)
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, _ = await self._run_curl_with_stdin_config(
+                cmd,
+                url,
+                headers=headers,
+                timeout=20,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
 
             if proc.returncode != 0 or not stdout:
                 logger.error("[SNMP] Failed to get services via curl")
@@ -963,16 +995,15 @@ class UbiquitiHandler(BaseHandler):
                 "-X", "PUT",
                 "-H", "Content-Type: application/json",
             ]
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-            cmd.extend(["-d", payload, url])
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, _ = await self._run_curl_with_stdin_config(
+                cmd,
+                url,
+                headers=headers,
+                data=payload,
+                timeout=20,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=20)
 
             if proc.returncode == 0:
                 logger.info(f"[SNMP] Configuration applied (curl)")
@@ -1095,18 +1126,14 @@ class UbiquitiHandler(BaseHandler):
                 "-X", "PUT",
                 "-H", "Content-Type: application/json",
             ]
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-
-            cmd.extend(["-d", payload, url])
-
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, stderr = await self._run_curl_with_stdin_config(
+                cmd,
+                url,
+                headers=headers,
+                data=payload,
             )
-            stdout, stderr = await proc.communicate()
 
             if proc.returncode != 0:
                 logger.error(f"Config apply curl failed: {stderr.decode()}")
@@ -1256,16 +1283,8 @@ class UbiquitiHandler(BaseHandler):
                 "-X", "POST",
                 "--data", "",
             ]
-            if self._auth_token:
-                discard_cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-            discard_cmd.append(discard_url)
-
-            proc = await asyncio.create_subprocess_exec(
-                *discard_cmd,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-            await proc.wait()
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
+            await self._run_curl_with_stdin_config(discard_cmd, discard_url, headers=headers)
 
             # Step 2: Upload firmware. -H "Expect:" suppresses curl's automatic
             # Expect: 100-continue for bodies >1024 bytes. AF-5XHD's lighttpd/1.4.39
@@ -1281,19 +1300,13 @@ class UbiquitiHandler(BaseHandler):
                 "-w", "\nHTTP_CODE:%{http_code}",
             ]
 
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-
-            cmd.append(upload_url)
-
             logger.info(f"[FIRMWARE] Uploading {firmware_file.name} to {self.ip} via curl")
 
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
+            proc, stdout, stderr = await self._run_curl_with_stdin_config(
+                cmd,
+                upload_url,
+                headers=headers,
             )
-            stdout, stderr = await proc.communicate()
 
             if proc.returncode != 0:
                 logger.error(
@@ -1436,16 +1449,13 @@ class UbiquitiHandler(BaseHandler):
                     "--interface", self.interface,
                     "-X", "GET",
                 ]
-                if self._auth_token:
-                    cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-                cmd.append(url)
+                headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
-                proc = await asyncio.create_subprocess_exec(
-                    *cmd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
+                proc, stdout, _ = await self._run_curl_with_stdin_config(
+                    cmd,
+                    url,
+                    headers=headers,
                 )
-                stdout, _ = await proc.communicate()
 
                 if proc.returncode == 0 and stdout:
                     data = json.loads(stdout.decode("utf-8", errors="ignore"))
@@ -1603,20 +1613,15 @@ class UbiquitiHandler(BaseHandler):
                 "-H", "Content-Type: application/json",
                 "-d", '{"timeout":0}',
             ]
-
-            if self._auth_token:
-                cmd.extend(["-H", f"x-auth-token: {self._auth_token}"])
-
-            cmd.append(url)
-
-            proc = await asyncio.create_subprocess_exec(
-                *cmd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
+            headers = [f"x-auth-token: {self._auth_token}"] if self._auth_token else []
 
             try:
-                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=10)
+                _proc, stdout, _stderr = await self._run_curl_with_stdin_config(
+                    cmd,
+                    url,
+                    headers=headers,
+                    timeout=10,
+                )
                 if stdout:
                     response = stdout.decode("utf-8", errors="ignore")
                     result = json.loads(response)
