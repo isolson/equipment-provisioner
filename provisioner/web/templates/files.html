@@ -337,8 +337,8 @@
                         <div class="font-medium">${escapeHtml(p.role.toUpperCase())} ${escapeHtml(p.link_profile || p.profile || '')} ${p.mode && p.mode.startsWith('ptp') ? `<span class="text-xs text-gray-500">side ${p.mode.endsWith('a') ? 'A' : 'B'}</span>` : ''}</div>
                         <div class="text-xs text-gray-500 break-all">${escapeHtml(p.family)}${p.firmware ? ' / ' + escapeHtml(p.firmware) : ''} · ${escapeHtml(p.filename)}${p.protected ? ' · protected' : ''}</div>
                     </div>
-                    ${p.editable ? `<button onclick="editConfig(${JSON.stringify(p.path)})" class="icon-btn text-blue-600 rounded-lg" title="Edit">✎</button>` : ''}
-                    ${!p.protected ? `<button onclick="deleteConfig(${JSON.stringify(p.path)})" class="icon-btn text-red-600 rounded-lg" title="Delete">✕</button>` : ''}
+                    ${p.editable ? `<button onclick="editConfig('${jsString(p.path)}')" class="icon-btn text-blue-600 rounded-lg" title="Edit">✎</button>` : ''}
+                    ${!p.protected ? `<button onclick="deleteConfig('${jsString(p.path)}')" class="icon-btn text-red-600 rounded-lg" title="Delete">✕</button>` : ''}
                 </div>`).join('') : '<div class="text-gray-400 text-center py-3">No AP or PTP profiles yet.</div>';
             renderProfileForm();
         }
@@ -950,8 +950,12 @@
         }
         function jsString(text) {
             return String(text == null ? '' : text)
+                .replace(/&/g, '&amp;')
                 .replace(/\\/g, '\\\\')
                 .replace(/'/g, "\\'")
+                .replace(/"/g, '&quot;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
                 .replace(/\r/g, '')
                 .replace(/\n/g, '\\n');
         }    </script>

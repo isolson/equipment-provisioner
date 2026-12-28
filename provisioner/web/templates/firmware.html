@@ -672,8 +672,12 @@
 
         function jsString(text) {
             return String(text == null ? '' : text)
+                .replace(/&/g, '&amp;')
                 .replace(/\\/g, '\\\\')
                 .replace(/'/g, "\\'")
+                .replace(/"/g, '&quot;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
                 .replace(/\r/g, '')
                 .replace(/\n/g, '\\n');
         }

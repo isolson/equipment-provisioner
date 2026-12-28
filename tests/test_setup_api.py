@@ -1045,7 +1045,7 @@ def test_field_kit_bundle_import_skips_credential_and_system_files(tmp_path, mon
     assert (data_path / "configs/templates/mikrotik/default.json").is_file()
 
 
-def test_setup_bundle_export_includes_repo_and_optional_system_files(tmp_path, monkeypatch):
+def test_setup_bundle_export_excludes_credentials_and_rejects_system_files(tmp_path, monkeypatch):
     client, _config, data_path = make_client(tmp_path)
 
     (data_path / "configs" / "templates" / "cambium").mkdir(parents=True)
@@ -1065,7 +1065,10 @@ def test_setup_bundle_export_includes_repo_and_optional_system_files(tmp_path, m
     monkeypatch.setattr("provisioner.web.api._get_system_config_path", lambda: config_path)
     monkeypatch.setattr("provisioner.web.api._get_system_env_path", lambda: env_path)
 
-    response = client.get("/api/setup/bundle/export?include_system_files=true")
+    blocked = client.get("/api/setup/bundle/export?include_system_files=true")
+    assert blocked.status_code == 403
+
+    response = client.get("/api/setup/bundle/export")
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/zip"
     assert "provisioner-setup-" in response.headers.get("content-disposition", "")
@@ -1077,10 +1080,10 @@ def test_setup_bundle_export_includes_repo_and_optional_system_files(tmp_path, m
         names = set(archive.namelist())
         assert "configs/templates/cambium/default.json" in names
         assert "firmware/mikrotik/routeros-arm-7.15.npk" in names
-        assert "credentials.json" in names
         assert "manifest.yaml" in names
-        assert "settings/config.yaml" in names
-        assert "settings/provisioner.env" in names
+        assert "credentials.json" not in names
+        assert "settings/config.yaml" not in names
+        assert "settings/provisioner.env" not in names
 
 
 def test_setup_bundle_export_excludes_protected_config_assets(tmp_path):

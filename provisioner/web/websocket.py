@@ -8,6 +8,14 @@ from datetime import datetime
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from .security import (
+    extract_token,
+    is_loopback_host,
+    origin_matches_host,
+    resolve_web_security,
+    token_matches,
+)
+
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["websocket"])
@@ -147,6 +155,20 @@ manager = ConnectionManager()
 @router.websocket("/status")
 async def websocket_status(websocket: WebSocket):
     """WebSocket endpoint for real-time status updates."""
+    origin = websocket.headers.get("origin")
+    if origin and not origin_matches_host(origin, websocket.headers.get("host")):
+        await websocket.close(code=1008)
+        return
+
+    api_token, _webhook_token, allow_loopback, _switch_ip = resolve_web_security(websocket.app)
+    if api_token:
+        client_host = websocket.client.host if websocket.client else None
+        is_local = allow_loopback and is_loopback_host(client_host)
+        provided = extract_token(websocket.headers) or (websocket.query_params.get("token") or "").strip()
+        if not (is_local or token_matches(provided, api_token)):
+            await websocket.close(code=1008)
+            return
+
     await manager.connect(websocket)
     
     # Send initial status

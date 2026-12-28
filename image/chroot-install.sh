@@ -166,16 +166,9 @@ systemctl enable provisioner-web.service
 
 log_info "Systemd services installed (provisioner-web enabled; runs provisioner + UI)"
 
-# --- Step 7: Set Python capabilities ---
-log_step "Setting network capabilities"
-
-PYTHON_BIN="${VENV_DIR}/bin/python3"
-if [[ -f "${PYTHON_BIN}" ]]; then
-    setcap cap_net_raw,cap_net_admin+eip "${PYTHON_BIN}" 2>/dev/null || \
-        log_warn "setcap failed (will retry at first boot)"
-fi
-
-log_info "Capabilities set"
+# --- Step 7: Network capabilities ---
+# Network capabilities are scoped to systemd unit configuration rather than
+# file capabilities on the Python interpreter binary.
 
 # --- Step 8: Configure 8021q module for boot ---
 log_step "Configuring VLAN kernel module"

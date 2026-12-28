@@ -3,12 +3,18 @@
 destroy table inet field_kit
 table inet field_kit {
     chain input {
-        type filter hook input priority filter; policy accept;
+        type filter hook input priority filter; policy drop;
+        # Allow local loopback (kiosk UI and internal services).
+        iifname "lo" accept
         # Drop UI traffic first so no established LTE flow reaches port 8080.
         iifname "device0" tcp dport 8080 drop
         iifname != "wg-management" tcp dport 8080 drop
+        iifname "wg-management" ct state established,related accept
+        iifname "wg-management" tcp dport { 22, 8080 } accept
         iifname "lte0" ct state established,related accept
         iifname "lte0" drop
+        iifname "device0" ct state established,related accept
+        iifname "device0" drop
     }
     chain forward {
         type filter hook forward priority filter; policy drop;

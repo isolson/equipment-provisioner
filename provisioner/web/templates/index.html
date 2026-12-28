@@ -1472,15 +1472,15 @@
                             <span style="color:${statusColor};font-size:14px;width:16px;text-align:center">${statusIcon}</span>
                             <div class="flex-1 min-w-0">
                                 <div class="flex items-center gap-2 text-sm">
-                                    <span class="font-medium inline-flex items-center gap-1" style="color:${vendor.color}">${vendor.icon ? `<img src="${vendor.icon}" class="w-4 h-4 rounded object-contain" alt="">` : ''}${vendor.name}</span>
-                                    <span class="text-gray-900">${job.device_model || ''}</span>
-                                    <span class="text-gray-400">Port ${job.port_number || '?'}</span>
+                                    <span class="font-medium inline-flex items-center gap-1" style="color:${vendor.color}">${vendor.icon ? `<img src="${vendor.icon}" class="w-4 h-4 rounded object-contain" alt="">` : ''}${escapeHtml(vendor.name)}</span>
+                                    <span class="text-gray-900">${escapeHtml(job.device_model || '')}</span>
+                                    <span class="text-gray-400">Port ${escapeHtml(job.port_number || '?')}</span>
                                 </div>
-                                <div class="text-xs text-gray-500 truncate font-mono">${identLabel}</div>
+                                <div class="text-xs text-gray-500 truncate font-mono">${escapeHtml(identLabel)}</div>
                             </div>
                             <div class="text-right flex-shrink-0">
-                                <div class="text-xs font-medium" style="color:${statusColor}">${statusText}</div>
-                                <div class="text-xs text-gray-400">${formatTime(job.started_at)}</div>
+                                <div class="text-xs font-medium" style="color:${statusColor}">${escapeHtml(statusText)}</div>
+                                <div class="text-xs text-gray-400">${escapeHtml(formatTime(job.started_at))}</div>
                             </div>
                             <svg class="w-4 h-4 text-gray-400 transition-transform" id="history-chevron-${i}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path>
@@ -1489,8 +1489,8 @@
                         <div id="history-detail-${i}" class="hidden pb-3 px-1">
                             <div style="display:grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 12px; padding: 8px 12px; background: #f9fafb; border-radius: 6px; margin-left: 28px;">
                                 ${details.map(([label, value]) => `
-                                    <span style="color:#9ca3af">${label}</span>
-                                    <span class="${label === 'Error' ? 'text-red-700' : 'text-gray-900'}" style="font-family:monospace;word-break:break-all">${value}</span>
+                                    <span style="color:#9ca3af">${escapeHtml(label)}</span>
+                                    <span class="${label === 'Error' ? 'text-red-700' : 'text-gray-900'}" style="font-family:monospace;word-break:break-all">${escapeHtml(value)}</span>
                                 `).join('')}
                             </div>
                         </div>

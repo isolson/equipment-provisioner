@@ -718,6 +718,11 @@ class Provisioner:
             firmware_current = False
 
             if firmware_info:
+                if not self.firmware_manager.verify_checksum(firmware_info):
+                    raise ValueError(
+                        f"Firmware checksum verification failed for {firmware_info.filename}"
+                    )
+
                 # Always pass firmware path and expected version to handler
                 # The handler will check individual bank versions and decide what to update
                 firmware_path = str(firmware_info.path)
@@ -747,6 +752,10 @@ class Provisioner:
             def firmware_lookup(device_type: str, model: str) -> tuple:
                 fw_info = self.firmware_manager.get_firmware_file(device_type, model)
                 if fw_info:
+                    if not self.firmware_manager.verify_checksum(fw_info):
+                        raise ValueError(
+                            f"Firmware checksum verification failed for {fw_info.filename}"
+                        )
                     return str(fw_info.path), fw_info.version
                 return None, None
 

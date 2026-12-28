@@ -395,6 +395,27 @@ class AnalyticsConfig(BaseModel):
         return v
 
 
+class WebSecurityConfig(BaseModel):
+    """Web UI and API security controls."""
+    api_token: str = Field(
+        default_factory=lambda: os.getenv("PROVISIONER_API_TOKEN", "")
+    )
+    webhook_token: str = Field(
+        default_factory=lambda: os.getenv("PROVISIONER_SWITCH_WEBHOOK_TOKEN", "")
+    )
+    allow_loopback_without_token: bool = True
+
+    @field_validator("api_token", "webhook_token", mode="before")
+    @classmethod
+    def expand_env_var(cls, v: Any) -> str:
+        """Expand environment variables in web tokens."""
+        if v is None:
+            return ""
+        if isinstance(v, str) and v.startswith("${") and v.endswith("}"):
+            return os.getenv(v[2:-1], "")
+        return str(v)
+
+
 class Config(BaseModel):
     """Main configuration class."""
     network: NetworkConfig = Field(default_factory=NetworkConfig)
@@ -414,6 +435,7 @@ class Config(BaseModel):
     device_settings: DeviceSettingsConfig = Field(default_factory=DeviceSettingsConfig)
     equipment_registry: EquipmentRegistryConfig = Field(default_factory=EquipmentRegistryConfig)
     analytics: AnalyticsConfig = Field(default_factory=AnalyticsConfig)
+    web: WebSecurityConfig = Field(default_factory=WebSecurityConfig)
 
     @field_validator("credentials", mode="before")
     @classmethod

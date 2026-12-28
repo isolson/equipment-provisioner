@@ -17,12 +17,36 @@ echo "provisioner" > "${ROOTFS}/etc/hostname"
 sed -i 's/raspberrypi/provisioner/g' "${ROOTFS}/etc/hosts" 2>/dev/null || true
 log_info "Hostname set to 'provisioner'"
 
-# Create default user (pi:provisioner)
-# RPi OS bookworm requires userconf.txt for the initial user
-# Hash generated with: echo 'provisioner' | openssl passwd -6 -stdin
-USER_HASH='$6$rounds=656000$pPNOq5x3kVfGbKBv$wFQ.YfNMqEyKlVX8G/JBqo5jLXXxVpqNEjFM6OPC8HcVZBSqWfCJP5YL0MjXm5RB8tTU/47fV.1bM3P0mJKPi/'
-echo "pi:${USER_HASH}" > "${BOOT_DIR}/userconf.txt"
-log_info "Default user created (pi:provisioner)"
+# Configure initial user without a hardcoded default password.
+if [[ -n "${PROVISIONER_PI_PASSWORD_HASH:-}" ]]; then
+    printf 'pi:%s\n' "${PROVISIONER_PI_PASSWORD_HASH}" > "${BOOT_DIR}/userconf.txt"
+    chmod 600 "${BOOT_DIR}/userconf.txt"
+    log_info "Initial user password hash written from build environment"
+elif [[ -n "${PROVISIONER_SSH_PUBKEY:-}" ]]; then
+    # Create the key-only account with an unusable password.
+    printf 'pi:*\n' > "${BOOT_DIR}/userconf.txt"
+    chmod 600 "${BOOT_DIR}/userconf.txt"
+else
+    log_info "No build-time password hash set; configure a console login"
+fi
+
+if [[ -n "${PROVISIONER_SSH_PUBKEY:-}" ]]; then
+    # sshd reads this public key as pi after first-boot account creation.
+    install -d -m 755 "${ROOTFS}/etc/ssh/authorized_keys"
+    printf '%s\n' "${PROVISIONER_SSH_PUBKEY}" > "${ROOTFS}/etc/ssh/authorized_keys/pi"
+    chmod 644 "${ROOTFS}/etc/ssh/authorized_keys/pi"
+    log_info "Authorized SSH key installed for pi"
+fi
+
+# Enforce key-based SSH authentication on built images.
+install -d -m 755 "${ROOTFS}/etc/ssh/sshd_config.d"
+cat > "${ROOTFS}/etc/ssh/sshd_config.d/90-provisioner-hardening.conf" << 'EOF'
+AuthorizedKeysFile .ssh/authorized_keys .ssh/authorized_keys2 /etc/ssh/authorized_keys/%u
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+EOF
+chmod 644 "${ROOTFS}/etc/ssh/sshd_config.d/90-provisioner-hardening.conf"
 
 # HDMI display settings for 7" touchscreen (kiosk mode)
 if [[ "$KIOSK" == true ]]; then

@@ -163,9 +163,9 @@ check_port() {
     local timeout=${3:-2}
 
     if command -v nc &> /dev/null; then
-        nc -z -w"${timeout}" "$host" "$port" 2>/dev/null
+        nc -z -w"${timeout}" -- "$host" "$port" 2>/dev/null
     elif command -v timeout &> /dev/null; then
-        timeout "${timeout}" bash -c "echo >/dev/tcp/$host/$port" 2>/dev/null
+        timeout "${timeout}" bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$host" "$port" 2>/dev/null
     else
         # Fallback using bash
         (echo >/dev/tcp/"$host"/"$port") 2>/dev/null
@@ -327,9 +327,9 @@ test_credentials() {
     local result
     if [[ -z "$pass" ]]; then
         # Empty password - try without sshpass
-        result=$(ssh $ssh_opts "${user}@${ip}" "/system resource print; /system identity print; /system routerboard print" 2>/dev/null) || return 1
+        result=$(ssh $ssh_opts -- "${user}@${ip}" "/system resource print; /system identity print; /system routerboard print" 2>/dev/null) || return 1
     else
-        result=$(SSHPASS="$pass" sshpass -e ssh $ssh_opts "${user}@${ip}" "/system resource print; /system identity print; /system routerboard print" 2>/dev/null) || return 1
+        result=$(SSHPASS="$pass" sshpass -e ssh $ssh_opts -- "${user}@${ip}" "/system resource print; /system identity print; /system routerboard print" 2>/dev/null) || return 1
     fi
 
     echo "$result"
@@ -372,9 +372,9 @@ upload_config() {
     local scp_opts="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10 -o LogLevel=ERROR"
 
     if [[ -z "$pass" ]]; then
-        scp $scp_opts "$rsc_file" "${user}@${ip}:provisioner_config.rsc"
+        scp $scp_opts -- "$rsc_file" "${user}@${ip}:provisioner_config.rsc"
     else
-        SSHPASS="$pass" sshpass -e scp $scp_opts "$rsc_file" "${user}@${ip}:provisioner_config.rsc"
+        SSHPASS="$pass" sshpass -e scp $scp_opts -- "$rsc_file" "${user}@${ip}:provisioner_config.rsc"
     fi
 }
 
@@ -390,9 +390,9 @@ apply_config() {
 
     # Import the RSC file
     if [[ -z "$pass" ]]; then
-        ssh $ssh_opts "${user}@${ip}" "/import file-name=provisioner_config.rsc" 2>&1
+        ssh $ssh_opts -- "${user}@${ip}" "/import file-name=provisioner_config.rsc" 2>&1
     else
-        SSHPASS="$pass" sshpass -e ssh $ssh_opts "${user}@${ip}" "/import file-name=provisioner_config.rsc" 2>&1
+        SSHPASS="$pass" sshpass -e ssh $ssh_opts -- "${user}@${ip}" "/import file-name=provisioner_config.rsc" 2>&1
     fi
 }
 
@@ -415,9 +415,9 @@ set_switch_password() {
 
     local command="/user set [find name=$user] password=\"$new_pass\""
     if [[ -z "$old_pass" ]]; then
-        printf '%s\n' "$command" | ssh $ssh_opts "${user}@${ip}" 2>/dev/null
+        printf '%s\n' "$command" | ssh $ssh_opts -- "${user}@${ip}" 2>/dev/null
     else
-        printf '%s\n' "$command" | SSHPASS="$old_pass" sshpass -e ssh $ssh_opts "${user}@${ip}" 2>/dev/null
+        printf '%s\n' "$command" | SSHPASS="$old_pass" sshpass -e ssh $ssh_opts -- "${user}@${ip}" 2>/dev/null
     fi
 }
 
@@ -514,9 +514,9 @@ verify_config() {
 
     local result
     if [[ -z "$pass" ]]; then
-        result=$(ssh $ssh_opts "${user}@${ip}" "$cmd" 2>/dev/null)
+        result=$(ssh $ssh_opts -- "${user}@${ip}" "$cmd" 2>/dev/null)
     else
-        result=$(SSHPASS="$pass" sshpass -e ssh $ssh_opts "${user}@${ip}" "$cmd" 2>/dev/null)
+        result=$(SSHPASS="$pass" sshpass -e ssh $ssh_opts -- "${user}@${ip}" "$cmd" 2>/dev/null)
     fi
 
     # Check for provisioner-switch identity
@@ -586,6 +586,12 @@ main() {
         prompt_credentials
     fi
 
+    # Validate switch address before passing to ssh/scp.
+    if [[ ! "$switch_ip" =~ ^[0-9A-Za-z][0-9A-Za-z.:-]*$ ]]; then
+        log_error "Invalid switch IP or hostname: $switch_ip"
+        exit 2
+    fi
+
     # The username goes into the env file and a RouterOS command. Allow
     # only characters that need no quoting in either place.
     if [[ ! "$USERNAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
@@ -607,11 +613,20 @@ main() {
         exit 1
     }
 
-    # Parse and display device info
+    # Parse and display device info without eval on remote SSH output
     echo ""
     log_info "Connected to MikroTik device:"
 
-    eval "$(parse_device_info "$device_info")"
+    local board_name="Unknown" identity="MikroTik" serial="Unknown" version="Unknown"
+    local parsed_key parsed_val
+    while IFS='=' read -r parsed_key parsed_val; do
+        case "$parsed_key" in
+            board_name) board_name="$parsed_val" ;;
+            identity)   identity="$parsed_val" ;;
+            serial)     serial="$parsed_val" ;;
+            version)    version="$parsed_val" ;;
+        esac
+    done <<< "$(parse_device_info "$device_info")"
     echo "  Model:    $board_name"
     echo "  Identity: $identity"
     echo "  Serial:   $serial"

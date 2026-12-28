@@ -1,11 +1,14 @@
 """REST API endpoints for Network Provisioner web interface."""
 
 import asyncio
+import hashlib
 import io
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import time
 import tarfile
@@ -17,10 +20,12 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 import aiohttp
+import yaml
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
+from yarl import URL
 
 from ..config_assets import (
     ConfigAsset,
@@ -1571,16 +1576,79 @@ def _sanitize_path_component(name: str) -> str:
     return name
 
 
+MAX_FIRMWARE_BYTES = 256 * 1024 * 1024
+MAX_CONFIG_BYTES = 16 * 1024 * 1024
+MAX_FIRMWARE_REDIRECTS = 3
+_SWITCH_USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _write_file_private(path: Path, content: bytes, mode: int = 0o600) -> None:
+    """Atomically write bytes to a file created with restrictive permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(path.name + ".part." + uuid.uuid4().hex)
+    try:
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+        os.chmod(str(tmp_path), mode)
+        os.replace(str(tmp_path), str(path))
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _require_public_firmware_address(address: str) -> None:
+    ip = ipaddress.ip_address(address)
+    if not ip.is_global or ip.is_multicast or ip.is_reserved:
+        raise HTTPException(
+            status_code=400,
+            detail="Firmware download host resolves to a non-public address",
+        )
+
+
+class _FirmwareResolver(aiohttp.ThreadedResolver):
+    """Check the exact addresses the connector will use."""
+
+    async def resolve(self, host: str, port: int = 0, family=socket.AF_INET):
+        results = await super().resolve(host, port, family)
+        for result in results:
+            _require_public_firmware_address(result["host"])
+        return results
+
+
+def _validate_firmware_download_url(value: str, base: URL | None = None) -> URL:
+    try:
+        url = URL(value.strip())
+        if base is not None:
+            url = base.join(url)
+        # aiohttp skips the resolver for IP literals.
+        if aiohttp.helpers.is_ip_address(url.raw_host):
+            _require_public_firmware_address(url.raw_host)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid firmware URL") from exc
+
+    if url.scheme != "https":
+        raise HTTPException(status_code=400, detail="Only https:// firmware URLs are allowed")
+    if url.user is not None or url.password is not None:
+        raise HTTPException(status_code=400, detail="Credentials in firmware URL are not allowed")
+    if not url.raw_host:
+        raise HTTPException(status_code=400, detail="Invalid firmware URL hostname")
+
+    return url
+
+
 def _sanitize_filename(filename: str) -> str:
-    """Sanitize filename by removing spaces, parentheses, and other problematic chars."""
-    # Get just the filename without path
-    name = os.path.basename(filename)
-    # Remove null bytes
-    name = name.replace("\x00", "")
+    """Sanitize filename by removing path separators, quotes, spaces, and parentheses."""
+    raw = (filename or "").replace("\\", "/")
+    name = os.path.basename(raw)
+    name = name.replace("\x00", "").replace("\r", "").replace("\n", "")
+    name = re.sub(r"""["'<>;|]""", "", name)
     # Remove parentheses and their contents like "(1)"
     name = re.sub(r'\s*\([^)]*\)', '', name)
     # Replace spaces with nothing
     name = name.replace(' ', '')
+    if name in ("", ".", ".."):
+        return ""
     return name
 
 
@@ -1684,6 +1752,11 @@ async def setup_bundle_import(
 @router.get("/setup/bundle/export")
 async def setup_bundle_export(request: Request, include_system_files: bool = False):
     """Export the current bench state as a portable setup bundle zip."""
+    if include_system_files:
+        raise HTTPException(
+            status_code=403,
+            detail="System files and secrets cannot be exported over HTTP",
+        )
     data_path = _get_data_path(request)
     download_name = f"provisioner-setup-{datetime.now().date().isoformat()}.zip"
     with NamedTemporaryFile(prefix="provisioner-export-", suffix=".zip", delete=False) as handle:
@@ -1695,7 +1768,8 @@ async def setup_bundle_export(request: Request, include_system_files: bool = Fal
             data_path=data_path,
             config_path=_get_system_config_path(),
             env_path=_get_system_env_path(),
-            include_system_files=include_system_files,
+            include_system_files=False,
+            include_credentials=False,
         )
     except Exception as exc:
         bundle_path.unlink(missing_ok=True)
@@ -1718,6 +1792,12 @@ async def setup_switch_configure(body: SetupSwitchRequest, request: Request):
             status_code=403,
             detail="Switch setup is disabled in this profile",
         )
+    try:
+        validated_ip = str(ipaddress.IPv4Address(body.ip.strip()))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid switch IPv4 address") from exc
+    if not _SWITCH_USERNAME_RE.fullmatch(body.username or ""):
+        raise HTTPException(status_code=400, detail="Invalid switch username")
     script_path = _get_repo_root() / "scripts" / "setup_switch.sh"
     if not script_path.exists():
         raise HTTPException(status_code=500, detail="setup_switch.sh not found")
@@ -1726,7 +1806,7 @@ async def setup_switch_configure(body: SetupSwitchRequest, request: Request):
         "/bin/bash",
         str(script_path),
         "--ip",
-        body.ip,
+        validated_ip,
         "--username",
         body.username,
         "--yes",
@@ -1865,13 +1945,21 @@ async def upload_firmware(
         # Stream to a .part file in chunks so memory stays bounded and a partial
         # upload never leaves a truncated file in place under the real name.
         bytes_written = 0
+        hasher = hashlib.sha256()
         with open(tmp_path, "wb") as f:
             while True:
                 chunk = await file.read(1024 * 1024)
                 if not chunk:
                     break
-                f.write(chunk)
                 bytes_written += len(chunk)
+                if bytes_written > MAX_FIRMWARE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"Firmware file exceeds maximum allowed size ({MAX_FIRMWARE_BYTES} bytes)",
+                    )
+                hasher.update(chunk)
+                f.write(chunk)
+        os.chmod(tmp_path, 0o640)
         os.replace(tmp_path, dest_path)
 
         stat = dest_path.stat()
@@ -1883,9 +1971,13 @@ async def upload_firmware(
                 "filename": safe_filename,
                 "version": _extract_version_from_filename(safe_filename),
                 "size": stat.st_size,
+                "sha256": hasher.hexdigest(),
                 "path": str(dest_path.relative_to(data_path)),
             }
         }
+    except HTTPException:
+        tmp_path.unlink(missing_ok=True)
+        raise
     except Exception as e:
         logger.error(f"Failed to upload firmware: {e}")
         try:
@@ -1903,12 +1995,13 @@ async def download_firmware_from_url(
 ):
     """Download firmware from a URL."""
     device_type = _validate_device_type(body.device_type)
+    current_url = _validate_firmware_download_url(body.url)
     data_path = _get_data_path(request)
 
     # Determine filename from URL if not provided
     filename = body.filename
     if not filename:
-        filename = body.url.split('/')[-1].split('?')[0]
+        filename = current_url.raw_name
         if not filename:
             raise HTTPException(status_code=400, detail="Could not determine filename from URL")
 
@@ -1924,20 +2017,45 @@ async def download_firmware_from_url(
     tmp_path = dest_path.with_suffix(dest_path.suffix + ".tmp")
 
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(body.url, timeout=aiohttp.ClientTimeout(total=600)) as response:
-                if response.status != 200:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Failed to download: HTTP {response.status}"
-                    )
+        hasher = hashlib.sha256()
+        connector = aiohttp.TCPConnector(resolver=_FirmwareResolver())
+        async with aiohttp.ClientSession(connector=connector) as session:
+            for _hop in range(MAX_FIRMWARE_REDIRECTS + 1):
+                async with session.get(
+                    current_url,
+                    timeout=aiohttp.ClientTimeout(total=600),
+                    allow_redirects=False,
+                ) as response:
+                    if response.status in (301, 302, 303, 307, 308):
+                        location = response.headers.get("Location")
+                        if not location:
+                            raise HTTPException(status_code=400, detail="Redirect missing Location header")
+                        current_url = _validate_firmware_download_url(location, current_url)
+                        continue
+                    if response.status != 200:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Failed to download: HTTP {response.status}"
+                        )
 
-                with open(tmp_path, "wb") as f:
-                    async for chunk in response.content.iter_chunked(8192):
-                        if chunk:
-                            f.write(chunk)
+                    bytes_written = 0
+                    with open(tmp_path, "wb") as f:
+                        async for chunk in response.content.iter_chunked(8192):
+                            if chunk:
+                                bytes_written += len(chunk)
+                                if bytes_written > MAX_FIRMWARE_BYTES:
+                                    raise HTTPException(
+                                        status_code=413,
+                                        detail=f"Firmware file exceeds maximum allowed size ({MAX_FIRMWARE_BYTES} bytes)",
+                                    )
+                                hasher.update(chunk)
+                                f.write(chunk)
+                    break
+            else:
+                raise HTTPException(status_code=400, detail="Too many redirects while downloading firmware")
 
-        tmp_path.rename(dest_path)
+        os.chmod(tmp_path, 0o640)
+        os.replace(tmp_path, dest_path)
         stat = dest_path.stat()
         return {
             "success": True,
@@ -1947,6 +2065,7 @@ async def download_firmware_from_url(
                 "filename": safe_filename,
                 "version": _extract_version_from_filename(safe_filename),
                 "size": stat.st_size,
+                "sha256": hasher.hexdigest(),
                 "path": str(dest_path.relative_to(data_path)),
             }
         }
@@ -2394,10 +2513,7 @@ def _store_protected_config_upload(
             os.chmod(str(directory), 0o700)
         except OSError:
             pass
-    temporary = destination.with_name(destination.name + ".part")
-    temporary.write_bytes(content)
-    os.chmod(str(temporary), 0o600)
-    os.replace(str(temporary), str(destination))
+    _write_file_private(destination, content, mode=0o600)
     return destination
 
 
@@ -2640,7 +2756,12 @@ async def upload_config_asset(
     if not safe_filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
     try:
-        content = await file.read()
+        content = await file.read(MAX_CONFIG_BYTES + 1)
+        if len(content) > MAX_CONFIG_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Config file exceeds maximum allowed size ({MAX_CONFIG_BYTES} bytes)",
+            )
         original_content = content
         parsed = _validate_uploaded_asset(
             safe_filename,
@@ -2727,11 +2848,11 @@ async def upload_config_asset(
                 os.chmod(str(destination.parent), 0o700)
             except OSError:
                 pass
-        temporary = destination.with_name(destination.name + ".part." + uuid.uuid4().hex)
-        temporary.write_bytes(content)
-        if is_field_export:
-            os.chmod(str(temporary), 0o600)
-        os.replace(str(temporary), str(destination))
+            _write_file_private(destination, content, mode=0o600)
+        else:
+            temporary = destination.with_name(destination.name + ".part." + uuid.uuid4().hex)
+            temporary.write_bytes(content)
+            os.replace(str(temporary), str(destination))
         data_root = _get_data_path(request).resolve()
         asset = _config_asset_catalog(request).resolve(
             str(destination.relative_to(data_root))
@@ -2913,9 +3034,21 @@ async def get_config_content(
         raise HTTPException(status_code=404, detail="Config file not found")
 
     try:
+        try:
+            _asset_path, asset = _config_asset_catalog(request).resolve(
+                str(config_path.relative_to(data_path))
+            )
+            if asset.protected:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Protected runtime asset content is host-only",
+                )
+        except (ValueError, FileNotFoundError):
+            pass
+
         content = config_path.read_text()
-        # Try to parse as JSON for validation
-        if config_path.suffix == '.json':
+        suffix = config_path.suffix.lower()
+        if suffix == '.json':
             try:
                 parsed = json.loads(content)
                 if _contains_secret_key(parsed):
@@ -2925,6 +3058,16 @@ async def get_config_content(
                     )
                 return {"filename": filename, "content": content, "parsed": parsed}
             except json.JSONDecodeError:
+                pass
+        elif suffix in ('.yaml', '.yml'):
+            try:
+                parsed = yaml.safe_load(content)
+                if _contains_secret_key(parsed):
+                    raise HTTPException(
+                        status_code=403,
+                        detail="Protected runtime asset content is host-only",
+                    )
+            except yaml.YAMLError:
                 pass
         return {"filename": filename, "content": content}
     except HTTPException:
@@ -2962,7 +3105,12 @@ async def upload_config(
     dest_path = config_path / safe_filename
 
     try:
-        content = await file.read()
+        content = await file.read(MAX_CONFIG_BYTES + 1)
+        if len(content) > MAX_CONFIG_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Config file exceeds maximum allowed size ({MAX_CONFIG_BYTES} bytes)",
+            )
 
         # Validate JSON if it's a JSON file
         if safe_filename.endswith('.json'):
@@ -3090,9 +3238,23 @@ async def delete_config(
         raise HTTPException(status_code=404, detail=f"Config file not found: {filename}")
 
     try:
+        try:
+            _asset_path, asset = _config_asset_catalog(request).resolve(
+                str(config_path.relative_to(data_path))
+            )
+            if asset.protected:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Protected runtime assets cannot be deleted",
+                )
+        except (ValueError, FileNotFoundError):
+            pass
+
         config_path.unlink()
         logger.info(f"Deleted config: {config_path}")
         return {"success": True, "message": f"Deleted {filename}"}
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Failed to delete config: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -3155,13 +3317,12 @@ def _load_credentials(request: Request) -> Dict[str, List[Dict[str, str]]]:
 
 
 def _save_credentials(request: Request, credentials: Dict[str, List[Dict[str, str]]]) -> None:
-    """Save credentials to file."""
+    """Save credentials to file with 0600 permissions."""
     creds_path = _get_credentials_path(request)
     logger.debug(f"Saving credentials to {creds_path}")
     try:
-        creds_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(creds_path, "w") as f:
-            json.dump(credentials, f, indent=2)
+        payload = json.dumps(credentials, indent=2).encode("utf-8") + b"\n"
+        _write_file_private(creds_path, payload, mode=0o600)
         logger.info(f"Saved credentials to {creds_path}")
     except Exception as e:
         logger.error(f"Failed to save credentials to {creds_path}: {e}")
